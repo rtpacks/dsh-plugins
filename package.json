@@ -1,0 +1,35 @@
+{
+  "name": "dsh-plugins",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24.9.0",
+    "pnpm": ">=10 <11"
+  },
+  "scripts": {
+    "create:plugin": "node scripts/create-plugin.mjs",
+    "na'ji": "pnpm -r --if-present run build",
+    "typecheck": "tsc -p tsconfig.tools.json && pnpm -r --if-present run typecheck",
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage --passWithNoTests",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier . --write",
+    "format:check": "prettier . --check",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "10.16.0",
+    "prettier": "3.7.4",
+    "typescript": "catalog:",
+    "typescript-eslint": "8.74.0",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,14 @@
+node_modules/
+.pnpm-store/
+lib/
+dist/
+coverage/
+*.tsbuildinfo
+*.tgz
+*.log
+.env
+.env.*
+!.env.example
+.lab/
+.real-*/
+.DS_Store
