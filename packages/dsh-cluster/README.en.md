@@ -10,6 +10,23 @@ Run DSH across multiple nodes, with each session assigned to one execution node.
 - Set how long an idle session stays on its current node. With shared session storage configured, idle sessions can resume on another node.
 - Use Redis or PostgreSQL to track nodes and session assignments.
 
+```mermaid
+flowchart TD
+    N[Nginx] --> A[DSH A]
+    N --> B[DSH B]
+    N --> C[DSH C]
+    A --> R
+    B --> R
+    C --> R
+    R["dsh-cluster / Distributed coordination"] --> Redis[(Redis)]
+    A --> P
+    B --> P
+    C --> P
+    P[Existing persistence plugin] --> DB[(PostgreSQL)]
+```
+
+This example uses Redis for coordination and PostgreSQL for session storage. The persistence plugin is configured separately.
+
 ## Development
 
 Requires Node.js ≥ 24.9.0, pnpm ≥ 10 and < 11, and DSH 0.2.2-rc.5. Run from the repository root:

@@ -10,6 +10,23 @@
 - 支持设置会话结束后的保留时间；配置共享会话存储后，空闲会话可以在其他节点恢复。
 - 可选 Redis 或 PostgreSQL 记录节点和会话分配信息。
 
+```mermaid
+flowchart TD
+    N[Nginx] --> A[DSH A]
+    N --> B[DSH B]
+    N --> C[DSH C]
+    A --> R
+    B --> R
+    C --> R
+    R["dsh-cluster / 分布式协调"] --> Redis[(Redis)]
+    A --> P
+    B --> P
+    C --> P
+    P[现有持久化插件] --> DB[(PostgreSQL)]
+```
+
+图中以 Redis 协调、PostgreSQL 保存会话为例，持久化插件需单独接入。
+
 ## 开发
 
 需要 Node.js ≥ 24.9.0、pnpm ≥ 10 且 < 11，以及 DSH 0.2.2-rc.5。在仓库根目录执行：
