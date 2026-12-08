@@ -57,4 +57,4 @@ dsh web --patch /path/to/cordis.patch.yml --host 127.0.0.1 --port 3080 --no-open
 dsh web --patch /path/to/cordis.pg.patch.yml --host 127.0.0.1 --port 3080 --no-open
 ```
 
-Configure your existing Nginx to forward requests to port `9100` on each node. See the [Nginx configuration example](examples/nginx.conf), then open the page through Nginx.
+Configure your existing Nginx to forward requests to port `3081` on each node. See the [Nginx configuration example](examples/nginx.conf), then open the page through Nginx.

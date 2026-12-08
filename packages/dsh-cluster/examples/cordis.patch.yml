@@ -12,7 +12,7 @@
         advertiseUrl: !!js process.env.DSH_CLUSTER_ADVERTISE_URL
         secret: !!js process.env.DSH_CLUSTER_SECRET
         listenHost: 0.0.0.0
-        listenPort: 9100
+        listenPort: 3081
         allowedOrigins:
           - !!js process.env.DSH_CLUSTER_PUBLIC_ORIGIN
         heartbeatMs: 5000

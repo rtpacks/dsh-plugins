@@ -57,4 +57,4 @@ dsh web --patch /path/to/cordis.patch.yml --host 127.0.0.1 --port 3080 --no-open
 dsh web --patch /path/to/cordis.pg.patch.yml --host 127.0.0.1 --port 3080 --no-open
 ```
 
-将现有 Nginx 的请求转发到各节点的 `9100` 端口，参考 [Nginx 配置示例](examples/nginx.conf)。访问 Nginx 对应的页面地址即可使用。
+将现有 Nginx 的请求转发到各节点的 `3081` 端口，参考 [Nginx 配置示例](examples/nginx.conf)。访问 Nginx 对应的页面地址即可使用。

@@ -7,7 +7,7 @@ export interface Config {
   redis?: RedisConfig;
   pg?: PGConfig;
   nodeId: string;
-  /** Node-reachable cluster listener, e.g. http://node-a:9100. */
+  /** Node-reachable cluster listener, e.g. http://node-a:3081. */
   advertiseUrl: string;
   /** Shared node-to-node HMAC key, at least 32 bytes. */
   secret: string;
@@ -56,7 +56,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
     advertiseUrl: url.origin,
     secret: input.secret,
     listenHost: input.listenHost ?? '127.0.0.1',
-    listenPort: input.listenPort ?? 9100,
+    listenPort: input.listenPort ?? 3081,
     allowedOrigins: input.allowedOrigins ?? [url.origin],
     leaseMs: input.leaseMs ?? 30_000,
     heartbeatMs: input.heartbeatMs ?? 5000,
