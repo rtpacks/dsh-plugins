@@ -9,7 +9,11 @@ const args = process.argv.slice(2).filter((arg) => arg !== '--');
 
 async function main() {
   const [name] = args;
-  if (args.length !== 1 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name ?? '')) {
+  if (
+    args.length !== 1 ||
+    typeof name !== 'string' ||
+    !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name)
+  ) {
     throw new Error('用法：pnpm create:plugin <插件名>，例如 pnpm create:plugin luwu-dsh-router');
   }
 
@@ -17,7 +21,7 @@ async function main() {
   try {
     await mkdir(directory);
   } catch (error) {
-    if (error.code === 'EEXIST') {
+    if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
       throw new Error(`目录已存在，未覆盖：packages/${name}`, { cause: error });
     }
     throw error;
@@ -36,7 +40,7 @@ async function main() {
     exports: {
       '.': { types: './lib/index.d.ts', import: './lib/index.js' },
     },
-    files: ['lib', 'README.md'],
+    files: ['lib', 'README.md', 'README.en.md', 'CONFIG.md'],
     engines: { node: '>=24.9.0' },
     scripts: {
       build: 'vite build --config ../../vite.config.ts && tsc -p tsconfig.build.json',
@@ -57,7 +61,7 @@ async function main() {
   const tsconfig = {
     extends: '../../tsconfig.base.json',
     compilerOptions: { noEmit: true },
-    include: ['src/**/*.ts', 'tests/**/*.ts'],
+    include: ['src/**/*.ts', 'tests/**/*.ts', 'scripts/**/*.ts'],
   };
   const buildTsconfig = {
     extends: './tsconfig.json',
@@ -80,7 +84,9 @@ export function apply(ctx: Context): void {
 `;
   const readme = `# ${name}
 
-DSH Cordis 插件。请补充插件功能、配置、DSH 兼容版本和使用示例。
+中文 | [English](README.en.md)
+
+DSH 插件。请补充功能简介。
 
 ## 开发
 
@@ -91,19 +97,44 @@ pnpm install
 pnpm --filter ${name} typecheck
 pnpm --filter ${name} test
 pnpm --filter ${name} build
-pnpm --filter ${name} pack --out /tmp/${name}.tgz
 \`\`\`
 
-安装到 DSH Web profile：
+## 安装与启动
 
 \`\`\`sh
+pnpm --filter ${name} pack --out /tmp/${name}.tgz
 dsh plugin --profile web add /tmp/${name}.tgz
+dsh web
 \`\`\`
 
-构建使用仓库统一的 Vite 8 / Rolldown 配置，TypeScript 单独生成类型声明。
-测试放在 \`tests/*.test.ts\`，由 Vitest 执行；新骨架没有业务测试。
+参数见 [配置说明](CONFIG.md)。
+`;
+  const englishReadme = `# ${name}
 
-本包默认设为 private，正式发布前明确许可证并调整发布配置。
+[中文](README.md) | English
+
+A DSH plugin. Add a brief description of its features here.
+
+## Development
+
+Run from the repository root:
+
+\`\`\`sh
+pnpm install
+pnpm --filter ${name} typecheck
+pnpm --filter ${name} test
+pnpm --filter ${name} build
+\`\`\`
+
+## Installation and startup
+
+\`\`\`sh
+pnpm --filter ${name} pack --out /tmp/${name}.tgz
+dsh plugin --profile web add /tmp/${name}.tgz
+dsh web
+\`\`\`
+
+See the [configuration reference (Chinese)](CONFIG.md) for parameters.
 `;
 
   for (const [path, content] of [
@@ -112,7 +143,9 @@ dsh plugin --profile web add /tmp/${name}.tgz
     ['tsconfig.build.json', JSON.stringify(buildTsconfig, null, 2) + '\n'],
     ['src/index.ts', source],
     ['README.md', readme],
-  ]) {
+    ['README.en.md', englishReadme],
+    ['CONFIG.md', '# 配置说明\n\n此插件暂无配置参数。\n'],
+  ] as const) {
     const formatted = await format(content, {
       filepath: path,
       ...prettierConfig,
@@ -123,6 +156,6 @@ dsh plugin --profile web add /tmp/${name}.tgz
 }
 
 main().catch((error) => {
-  console.error(error.message);
+  console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

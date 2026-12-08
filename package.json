@@ -9,9 +9,9 @@
     "pnpm": ">=10 <11"
   },
   "scripts": {
-    "create:plugin": "node scripts/create-plugin.mjs",
+    "create:plugin": "node scripts/create-plugin.ts",
     "na'ji": "pnpm -r --if-present run build",
-    "typecheck": "tsc -p tsconfig.tools.json && pnpm -r --if-present run typecheck",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present run typecheck",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage --passWithNoTests",
@@ -19,7 +19,8 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "build": "pnpm -r --if-present run build"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

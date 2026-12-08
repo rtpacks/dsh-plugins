@@ -14,15 +14,15 @@ async function fixture() {
   await mkdir(join(directory, 'packages'));
   await mkdir(join(directory, 'scripts'));
   await copyFile(
-    join(repository, 'scripts/create-plugin.mjs'),
-    join(directory, 'scripts/create-plugin.mjs'),
+    join(repository, 'scripts/create-plugin.ts'),
+    join(directory, 'scripts/create-plugin.ts'),
   );
   await copyFile(join(repository, 'prettier.config.mjs'), join(directory, 'prettier.config.mjs'));
   await symlink(join(repository, 'node_modules'), join(directory, 'node_modules'), 'junction');
   return {
     directory,
     create: (name: string) =>
-      execFileSync(process.execPath, [join(directory, 'scripts/create-plugin.mjs'), name], {
+      execFileSync(process.execPath, [join(directory, 'scripts/create-plugin.ts'), name], {
         cwd: directory,
         encoding: 'utf8',
         stdio: 'pipe',
