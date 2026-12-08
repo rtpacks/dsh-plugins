@@ -22,4 +22,3 @@
         idleMs: 1800000
         maxRuns: 8
         maxSessions: 1000
-        sharedPersistence: false

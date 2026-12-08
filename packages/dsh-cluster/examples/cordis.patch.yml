@@ -20,5 +20,3 @@
         idleMs: 1800000
         maxRuns: 8
         maxSessions: 1000
-        # Enable only after installing a shared DSH persistence/resources provider.
-        sharedPersistence: false
