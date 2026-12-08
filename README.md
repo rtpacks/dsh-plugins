@@ -19,8 +19,8 @@ corepack pnpm install
 ## 目录
 
 ```text
-packages/               每个子目录一个独立插件，初始化时为空
-scripts/create-plugin.mjs
+packages/               每个子目录一个独立插件
+scripts/create-plugin.ts
                         插件骨架生成器
 pnpm-workspace.yaml     workspace 范围与公共依赖版本
 pnpm-lock.yaml          全仓库共享锁文件
@@ -63,6 +63,8 @@ pnpm --filter <插件名> test
 
 ## 构建方式
 
+源码的相对导入统一使用 `.ts` 后缀，TypeScript 配置负责构建时的扩展名重写。`scripts/` 使用 TypeScript，直接由 Node.js 24 运行，并纳入类型检查。
+
 后端插件使用 Vite 8 library mode，以 Rolldown 构建 ESM 产物到 `lib/`。Node 内置模块、插件声明的 dependencies、optionalDependencies 与 peerDependencies 保持 external，由运行环境或包管理器提供。TypeScript 在 Vite 构建后单独生成 `.d.ts`，类型检查覆盖源代码与 TypeScript 测试。
 
 各插件从自己的工作目录使用根 `vite.config.ts`。需要多个入口或 Web 客户端 bundle 时，再为对应插件增加专用构建配置。
@@ -74,6 +76,10 @@ pnpm --filter <插件名> pack --out /tmp/<插件名>.tgz
 dsh plugin --profile web add /tmp/<插件名>.tgz
 ```
 
-生成器提供 `prepack`，打包前自动构建。各插件在 README 中记录验证过的 DSH 版本、所需配置和启动方式；需要 profile patch 或客户端 bundle 的插件自行添加相应文件。
+生成器提供 `prepack`，打包前自动构建。各插件 README 提供功能简介、开发与安装启动流程，参数见各插件的 `CONFIG.md`。
 
-仓库初始化不包含具体业务插件，也未迁入 `worker/test` 中的转发插件。
+## 已有插件
+
+| 插件                                          | 功能                                                           |
+| --------------------------------------------- | -------------------------------------------------------------- |
+| [dsh-cluster](packages/dsh-cluster/README.md) | 多节点会话分配、请求转发和多页面观看，支持 Redis 或 PostgreSQL |
