@@ -1,0 +1,384 @@
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Context } from '@deepseek-ai/cordis';
+import { WebSocket, WebSocketServer } from 'ws';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Cluster, type ClusterRuntime } from '../src/cluster.ts';
+import { resolveConfig } from '../src/config.ts';
+import type { ClusterProvider } from '../src/provider.ts';
+import { redisBackend, pgBackend } from './backends.ts';
+import type { ProviderTestBackend } from './provider-contract.ts';
+import { object, record, type JsonObject } from '../src/routing.ts';
+import { ClusterTransport } from '../src/transport.ts';
+import { port, pgAvailable, redisAvailable, until } from './helpers.ts';
+
+interface Backend {
+  origin: string;
+  approvals: { clientId: unknown; eventId: unknown }[];
+  emit(sessionId: string, value: unknown): void;
+  stop(): Promise<void>;
+}
+
+async function nativeBackend(id: string): Promise<Backend> {
+  const sockets = new WebSocketServer({ noServer: true });
+  const follows = new Map<WebSocket, { streamId: string; sessionId: string }>();
+  const events = new Map<WebSocket, { streamId: string; clientId: string }>();
+  const approvals: Backend['approvals'] = [];
+  const server = createServer((req, res) => {
+    void (async () => {
+      const parts: Buffer[] = [];
+      for await (const chunk of req) parts.push(Buffer.from(chunk as Uint8Array));
+      const bytes = Buffer.concat(parts);
+      if (req.url?.startsWith('/api/session/uploadFileBinary')) {
+        res.end(bytes);
+        return;
+      }
+      const rpc = record(JSON.parse(bytes.toString()) as unknown, 'test RPC');
+      const args = record(record(rpc.payload, 'payload').args, 'args');
+      const input = object(args.request) ? args.request : {};
+      let value: unknown = { node: id, sessionId: input.sessionId };
+      if (rpc.method === 'session/list')
+        value = { items: [{ sessionId: `stored-${id}`, title: id }] };
+      if (rpc.method === '$events/result') {
+        approvals.push({ clientId: args.clientId, eventId: args.eventId });
+        value = {};
+      }
+      if (rpc.method === 'test/approval') {
+        for (const [socket, subscription] of events)
+          socket.send(
+            JSON.stringify({
+              type: 'item',
+              streamId: subscription.streamId,
+              value: {
+                type: 'waterfall',
+                event: 'approval/request',
+                agentId: input.sessionId,
+                eventId: `approval-${id}`,
+                request: {},
+              },
+            }),
+          );
+      }
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({ type: 'server-response', rpcId: rpc.rpcId, result: { ok: true, value } }),
+      );
+    })().catch((error: unknown) => {
+      res.statusCode = 500;
+      res.end(String(error));
+    });
+  });
+  server.on('upgrade', (req, socket, head) =>
+    sockets.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('message', (raw) => {
+        const frame = record(JSON.parse(raw.toString()) as unknown, 'test frame');
+        if (frame.type === 'cancel') {
+          follows.delete(ws);
+          events.delete(ws);
+          return;
+        }
+        if (frame.type !== 'open') return;
+        const payload = record(frame.payload, 'payload');
+        const args = record(payload.args, 'args');
+        const request = object(args.request) ? args.request : {};
+        if (frame.endpoint === '$events') {
+          const clientId = `client-${id}-${randomUUID()}`;
+          events.set(ws, { streamId: String(frame.streamId), clientId });
+          ws.send(
+            JSON.stringify({
+              type: 'item',
+              streamId: frame.streamId,
+              value: { type: 'ready', clientId, host: { home: '/home/test' } },
+            }),
+          );
+        } else if (frame.endpoint === 'session/control') {
+          ws.send(
+            JSON.stringify({
+              type: 'item',
+              streamId: frame.streamId,
+              value: {
+                type: 'baseline',
+                value: { projections: { [`stored-${id}`]: { asOfSeq: 0, values: {} } } },
+              },
+            }),
+          );
+        } else {
+          const address = record(request.address, 'address');
+          const sessionId = String(address.sessionId);
+          follows.set(ws, { streamId: String(frame.streamId), sessionId });
+          ws.send(
+            JSON.stringify({
+              type: 'item',
+              streamId: frame.streamId,
+              value: { type: 'snapshot', node: id, sessionId, cursor: 0 },
+            }),
+          );
+        }
+      });
+      ws.on('close', () => {
+        follows.delete(ws);
+        events.delete(ws);
+      });
+    }),
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    approvals,
+    emit: (sessionId, value) => {
+      for (const [socket, stream] of follows)
+        if (stream.sessionId === sessionId)
+          socket.send(JSON.stringify({ type: 'item', streamId: stream.streamId, value }));
+    },
+    stop: async () => {
+      for (const socket of sockets.clients) socket.terminate();
+      await new Promise<void>((resolve) => sockets.close(() => resolve()));
+      await closeServer(server);
+    },
+  };
+}
+
+function closeServer(server: Server): Promise<void> {
+  server.closeAllConnections();
+  return new Promise((resolve) => server.close(() => resolve()));
+}
+
+for (const backendType of [
+  { label: 'Redis', available: redisAvailable, start: redisBackend },
+  { label: 'PostgreSQL', available: pgAvailable, start: pgBackend },
+]) {
+  describe.skipIf(!backendType.available)(
+    `${backendType.label} multi-node HTTP and native Remote mux transport`,
+    () => {
+      let backend: ProviderTestBackend;
+      const clusterNodes: {
+        id: string;
+        origin: string;
+        cluster: Cluster;
+        transport: ClusterTransport;
+        provider: ClusterProvider;
+        backend: Backend;
+      }[] = [];
+      const clients: WebSocket[] = [];
+      beforeAll(async () => {
+        backend = await backendType.start();
+      });
+      afterAll(async () => {
+        await backend.stop();
+      });
+      beforeEach(async () => {
+        const namespace = randomUUID();
+        for (const id of ['A', 'B', 'C']) {
+          const ctx = new Context();
+          const provider = await backend.create(ctx, namespace);
+          const origin = `http://127.0.0.1:${await port()}`;
+          const config = resolveConfig({
+            provider: 'external',
+            nodeId: id,
+            advertiseUrl: origin,
+            listenPort: Number(new URL(origin).port),
+            secret: 'a'.repeat(32),
+            sharedPersistence: true,
+          });
+          const runtime: ClusterRuntime = {
+            open: async () => {},
+            busy: () => false,
+            activeRuns: () => 0,
+            close: async () => {},
+            fence: async () => {},
+          };
+          const cluster = new Cluster(ctx, config, runtime);
+          await cluster.start();
+          const native = await nativeBackend(id);
+          const transport = new ClusterTransport(cluster, config, {
+            origin: () => native.origin,
+            cookie: async () => '',
+          });
+          clusterNodes.push({ id, origin, cluster, transport, provider, backend: native });
+        }
+        await Promise.all(clusterNodes.map((node) => node.transport.listen()));
+      });
+      afterEach(async () => {
+        for (const socket of clients.splice(0)) socket.terminate();
+        await Promise.all(clusterNodes.map((node) => node.transport.close()));
+        await Promise.all(clusterNodes.map((node) => node.cluster.close()));
+        await Promise.all(clusterNodes.map((node) => node.provider.close()));
+        await Promise.all(clusterNodes.splice(0).map((node) => node.backend.stop()));
+      });
+
+      async function rpc(index: number, method: string, input: JsonObject, rawArgs = false) {
+        const response = await fetch(`${clusterNodes[index]!.origin}/api/${method}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            type: 'client-request',
+            rpcId: randomUUID(),
+            method,
+            payload: { args: rawArgs ? input : { request: input } },
+          }),
+        });
+        const body = record(await response.json(), 'response');
+        expect(response.status, JSON.stringify(body)).toBe(200);
+        return { response, body, value: record(record(body.result, 'result').value, 'value') };
+      }
+
+      async function connect(index: number) {
+        const ws = new WebSocket(
+          `${clusterNodes[index]!.origin.replace('http:', 'ws:')}/api/remote.mux`,
+        );
+        clients.push(ws);
+        const frames: JsonObject[] = [];
+        ws.on('message', (raw) =>
+          frames.push(record(JSON.parse(raw.toString()) as unknown, 'frame')),
+        );
+        await once(ws, 'open');
+        return {
+          ws,
+          frames,
+          open: (streamId: string, endpoint: string, request?: JsonObject) =>
+            ws.send(
+              JSON.stringify({
+                type: 'open',
+                streamId,
+                endpoint,
+                payload: { args: request ? { request } : {} },
+              }),
+            ),
+        };
+      }
+
+      it('distributes Sessions, routes every ingress to the same owner, and merges the catalog', async () => {
+        const first = await rpc(2, 'session/create', {});
+        const second = await rpc(0, 'session/create', {});
+        expect(first.response.headers.get('x-dsh-cluster-node')).not.toBe(
+          second.response.headers.get('x-dsh-cluster-node'),
+        );
+        const replies = await Promise.all(
+          [0, 1, 2].map((index) =>
+            rpc(index, 'session/state', { sessionId: first.value.sessionId }),
+          ),
+        );
+        expect(new Set(replies.map((reply) => reply.value.node)).size).toBe(1);
+        const catalog = await rpc(1, 'session/list', {}, true);
+        expect(catalog.value.items).toHaveLength(3);
+      });
+
+      it('routes two Sessions inside one WebSocket to different execution nodes', async () => {
+        const a = await rpc(0, 'session/create', {});
+        const b = await rpc(0, 'session/create', {});
+        const page = await connect(2);
+        page.open('first', 'session/follow', {
+          address: { kind: 'session', sessionId: a.value.sessionId },
+        });
+        page.open('second', 'session/follow', {
+          address: { kind: 'session', sessionId: b.value.sessionId },
+        });
+        await until(() => page.frames.length >= 2);
+        const first = record(
+          page.frames.find((frame) => frame.streamId === 'first')?.value,
+          'first snapshot',
+        );
+        const second = record(
+          page.frames.find((frame) => frame.streamId === 'second')?.value,
+          'second snapshot',
+        );
+        expect(first.node).toBe(a.value.node);
+        expect(second.node).toBe(b.value.node);
+        expect(first.node).not.toBe(second.node);
+      });
+
+      it('fans out approvals and routes an answer arriving at another ingress to its native client', async () => {
+        const session = await rpc(0, 'session/create', {});
+        const page = await connect(1);
+        page.open('events', '$events');
+        const ready = await until(() =>
+          page.frames.find((frame) => object(frame.value) && frame.value.type === 'ready'),
+        );
+        await rpc(2, 'test/approval', { sessionId: session.value.sessionId });
+        const approval = await until(() =>
+          page.frames.find((frame) => object(frame.value) && frame.value.type === 'waterfall'),
+        );
+        const value = record(approval.value, 'approval');
+        const opening = record(ready.value, 'ready');
+        await rpc(
+          2,
+          '$events/result',
+          {
+            clientId: opening.clientId,
+            eventId: value.eventId,
+            outcome: { kind: 'result', value: 'allowed-once' },
+          },
+          true,
+        );
+        const owner = clusterNodes.find((node) => node.id === session.value.node)!;
+        expect(owner.backend.approvals).toHaveLength(1);
+        expect(owner.backend.approvals[0]?.clientId).toMatch(new RegExp(`^client-${owner.id}-`));
+        expect(owner.backend.approvals[0]?.eventId).toBe(`approval-${owner.id}`);
+        expect(
+          clusterNodes
+            .filter((node) => node !== owner)
+            .every((node) => node.backend.approvals.length === 0),
+        ).toBe(true);
+      });
+
+      it('keeps independent pages subscribed after one closes and merges control baselines', async () => {
+        const session = await rpc(0, 'session/create', {});
+        const a = await connect(0);
+        const b = await connect(2);
+        for (const page of [a, b])
+          page.open('follow', 'session/follow', {
+            address: { kind: 'session', sessionId: session.value.sessionId },
+          });
+        await until(() => a.frames.length && b.frames.length);
+        a.ws.close();
+        await once(a.ws, 'close');
+        clusterNodes
+          .find((node) => node.id === session.value.node)!
+          .backend.emit(String(session.value.sessionId), {
+            type: 'event',
+            seq: 1,
+            text: 'still executing',
+          });
+        await until(() =>
+          b.frames.some((frame) => object(frame.value) && frame.value.text === 'still executing'),
+        );
+        b.open('control', 'session/control');
+        const control = await until(() => b.frames.find((frame) => frame.streamId === 'control'));
+        expect(
+          Object.keys(
+            record(record(control.value, 'baseline').value, 'value').projections as JsonObject,
+          ),
+        ).toHaveLength(3);
+      });
+
+      it('streams binary uploads to the Session owner and rejects forged internal requests', async () => {
+        const session = await rpc(0, 'session/create', {});
+        const bytes = Buffer.from('binary\u0000file\u00ff');
+        const response = await fetch(
+          `${clusterNodes[2]!.origin}/api/session/uploadFileBinary?sessionId=${String(session.value.sessionId)}&name=test.bin`,
+          { method: 'POST', body: bytes },
+        );
+        expect(response.status).toBe(200);
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+        const forged = await fetch(`${clusterNodes[0]!.origin}/__dsh_cluster/rpc`, {
+          method: 'POST',
+          body: '{}',
+        });
+        expect(forged.status).toBe(403);
+        const mismatched = await fetch(`${clusterNodes[0]!.origin}/api/session/cancel`, {
+          method: 'POST',
+          body: JSON.stringify({
+            type: 'client-request',
+            rpcId: 'r',
+            method: 'session/prompt',
+            payload: { args: {} },
+          }),
+        });
+        expect(mismatched.status).toBe(400);
+      });
+    },
+  );
+}

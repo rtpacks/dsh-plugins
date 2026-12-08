@@ -1,0 +1,83 @@
+{
+  "name": "dsh-cluster",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Session-scoped DSH cluster routing and pluggable distributed coordination",
+  "type": "module",
+  "license": "UNLICENSED",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "README.md",
+    "README.en.md",
+    "CONFIG.md",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "scripts": {
+    "build": "vite build --config ../../vite.config.ts && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster --passWithNoTests",
+    "test:watch": "vitest --root ../.. --config vitest.config.ts packages/dsh-cluster",
+    "prepack": "pnpm build",
+    "test:integration": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster/tests/redis.integration.test.ts packages/dsh-cluster/tests/pg.integration.test.ts packages/dsh-cluster/tests/transport.integration.test.ts",
+    "test:real": "node scripts/real-dsh.ts"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.1 <5",
+    "@deepseek-ai/dsh-agent": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-agent-default-model": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-agent-preset-registry": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-api-gateway": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-api-session-controller": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-brand": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-client-connection": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-host-webserver": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-jobs": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-session": ">=0.2.2-rc.5 <0.3",
+    "@deepseek-ai/dsh-session-persistence": ">=0.2.2-rc.5 <0.3"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "catalog:",
+    "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-agent-default-model": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-agent-preset-registry": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-api-gateway": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-brand": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-connection": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-host-webserver": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-jobs": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-llm-mock-server": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session-persistence": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-user-approval": "0.2.2-rc.5",
+    "@types/http-proxy": "^1.17.17",
+    "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.1",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  },
+  "dependencies": {
+    "http-proxy": "^1.18.1",
+    "pg": "^8.23.1",
+    "redis": "^5.11.0",
+    "ws": "^8.18.3"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-jobs": {
+      "optional": true
+    }
+  }
+}

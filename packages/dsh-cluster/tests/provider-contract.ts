@@ -1,0 +1,395 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Context } from '@deepseek-ai/cordis';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Cluster, type ClusterRuntime } from '../src/cluster.ts';
+import { resolveConfig } from '../src/config.ts';
+import type { ClusterProvider } from '../src/provider.ts';
+import { until } from './helpers.ts';
+
+export interface ProviderTestBackend {
+  create(ctx: Context, namespace: string): Promise<ClusterProvider>;
+  install(ctx: Context, namespace: string): void;
+  stop(): Promise<void>;
+}
+
+export function providerContract(
+  label: string,
+  available: boolean,
+  start: () => Promise<ProviderTestBackend>,
+): void {
+  describe.skipIf(!available)(label, () => {
+    let backend: ProviderTestBackend;
+    const providers: ClusterProvider[] = [];
+    const clusters: Cluster[] = [];
+    beforeAll(async () => {
+      backend = await start();
+    });
+    afterEach(async () => {
+      await Promise.all(clusters.splice(0).map((cluster) => cluster.close()));
+      await Promise.all(providers.splice(0).map((provider) => provider.close()));
+    });
+    afterAll(async () => {
+      await backend.stop();
+    });
+
+    async function provider(namespace = randomUUID(), ctx = new Context()) {
+      const value = await backend.create(ctx, namespace);
+      providers.push(value);
+      return value;
+    }
+    const node = (id: string, instanceId = `${id}-process`) => ({
+      id,
+      instanceId,
+      url: `http://node-${id}:9100`,
+      activeRuns: 0,
+      maxSessions: 100,
+      maxRuns: 4,
+    });
+
+    it('atomically assigns one Session across independent ingress clients and balances separate Sessions', async () => {
+      const namespace = randomUUID();
+      const a = await provider(namespace);
+      const b = await provider(namespace);
+      await a.register(node('A'), 30_000);
+      await b.register(node('B'), 30_000);
+      const owners = await Promise.all(
+        Array.from({ length: 60 }, (_, i) =>
+          (i % 2 ? a : b).acquire('same-session', ['A', 'B'], 30_000),
+        ),
+      );
+      expect(new Set(owners.map((owner) => owner.token)).size).toBe(1);
+      const separate = await Promise.all(
+        Array.from({ length: 20 }, (_, i) => a.acquire(`s-${i}`, ['A', 'B'], 30_000)),
+      );
+      expect(new Set(separate.map((owner) => owner.nodeId)).size).toBe(2);
+      const countA = separate.filter((owner) => owner.nodeId === 'A').length;
+      expect(Math.abs(countA - (20 - countA))).toBeLessThanOrEqual(2);
+    });
+
+    it('uses executing load and capacity in placement', async () => {
+      const value = await provider();
+      await value.register({ ...node('A'), activeRuns: 3 }, 30_000);
+      await value.register({ ...node('B'), maxSessions: 1 }, 30_000);
+      expect((await value.acquire('one', ['A', 'B'], 30_000)).nodeId).toBe('B');
+      expect((await value.acquire('two', ['A', 'B'], 30_000)).nodeId).toBe('A');
+    });
+
+    it('rejects a duplicate live node ID and prevents expired process resurrection', async () => {
+      const value = await provider();
+      await value.register(node('A'), 70);
+      await expect(value.register(node('A', 'replacement'), 30_000)).rejects.toMatchObject({
+        code: 'node-id-in-use',
+      });
+      await delay(90);
+      expect(await value.heartbeat(node('A'), 30_000)).toBeUndefined();
+      await value.register(node('A', 'replacement'), 30_000);
+      expect(await value.heartbeat(node('A'), 30_000)).toBeUndefined();
+      expect((await value.nodes()).map((entry) => entry.instanceId)).toEqual(['replacement']);
+    });
+
+    it('keeps an expired owner blocked until its process is confirmed fenced', async () => {
+      const value = await provider();
+      await value.register(node('A'), 70);
+      await value.register(node('B'), 30_000);
+      const old = await value.acquire('session', ['A'], 70);
+      await value.renew(old, 70);
+      await delay(90);
+      await expect(value.acquire('session', ['B'], 30_000)).rejects.toMatchObject({
+        code: 'fencing-required',
+      });
+      await value.fenceNode('A', 'A-process');
+      const fresh = await value.acquire('session', ['B'], 30_000);
+      expect(fresh.nodeId).toBe('B');
+      expect(fresh.generation).toBe(old.generation + 1);
+      expect(await value.renew(old, 30_000)).toBeUndefined();
+      expect(await value.release(old)).toBe(false);
+    });
+
+    it('drains before release, preserves generations and rejects stale tokens', async () => {
+      const value = await provider();
+      await value.register(node('A'), 30_000);
+      await value.register(node('B'), 30_000);
+      const old = await value.acquire('session', ['A'], 30_000);
+      expect(await value.release(old)).toBe(false);
+      const draining = await value.drain(old);
+      expect(draining?.phase).toBe('draining');
+      await expect(value.acquire('session', ['B'], 30_000)).rejects.toMatchObject({
+        code: 'session-draining',
+      });
+      expect(await value.release(draining!)).toBe(true);
+      const fresh = await value.acquire('session', ['B'], 30_000);
+      expect(fresh.generation).toBe(2);
+      expect(await value.drain(old)).toBeUndefined();
+      expect(await value.renew(old, 30_000)).toBeUndefined();
+    });
+
+    it('has no lingering execution slots after a process incarnation changes', async () => {
+      const value = await provider();
+      await value.register({ ...node('A'), maxSessions: 1, activeRuns: 1 }, 30_000);
+      await value.acquire('old', ['A'], 30_000);
+      await value.fenceNode('A', 'A-process');
+      await value.register({ ...node('A', 'new-process'), maxSessions: 1 }, 30_000);
+      const fresh = await value.acquire('new', ['A'], 30_000);
+      expect(fresh.instanceId).toBe('new-process');
+    });
+
+    it('never lets reads or open pages extend the post-execution sticky period', async () => {
+      const ctx = new Context();
+      await provider(randomUUID(), ctx);
+      const opened = new Set<string>();
+      let busy = true;
+      const runtime: ClusterRuntime = {
+        open: vi.fn(async (owner) => {
+          opened.add(owner.sessionId);
+        }),
+        busy: () => busy,
+        activeRuns: () => (busy ? 1 : 0),
+        close: vi.fn(async (id) => {
+          opened.delete(id);
+        }),
+        fence: async () => {
+          opened.clear();
+        },
+      };
+      const config = resolveConfig({
+        provider: 'external',
+        nodeId: 'A',
+        advertiseUrl: 'http://node-a:9100',
+        secret: 'a'.repeat(32),
+        sharedPersistence: true,
+        idleMs: 60,
+        heartbeatMs: 1000,
+        leaseMs: 3000,
+      });
+      const cluster = new Cluster(ctx, config, runtime);
+      clusters.push(cluster);
+      await cluster.start();
+      const { owner } = await cluster.route('session');
+      (await cluster.admit(owner))();
+      await delay(80);
+      await cluster.tick();
+      expect(opened.has('session')).toBe(true);
+      busy = false;
+      cluster.finished('session');
+      await delay(40);
+      (await cluster.admit(owner))();
+      await delay(40);
+      await cluster.tick();
+      await until(async () => (await ctx.clusterProvider.get('session'))?.phase === 'released');
+      expect(opened.size).toBe(0);
+      expect(runtime.close).toHaveBeenCalledOnce();
+      expect((await ctx.clusterProvider.get('session'))?.phase).toBe('released');
+    });
+
+    it('blocks new admission while draining and keeps ownership until handle disposal finishes', async () => {
+      const ctx = new Context();
+      await provider(randomUUID(), ctx);
+      let finish!: () => void;
+      const closed = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const runtime: ClusterRuntime = {
+        open: async () => {},
+        busy: () => false,
+        activeRuns: () => 0,
+        close: () => closed,
+        fence: async () => {},
+      };
+      const cluster = new Cluster(
+        ctx,
+        resolveConfig({
+          provider: 'external',
+          nodeId: 'A',
+          advertiseUrl: 'http://node-a:9100',
+          secret: 'a'.repeat(32),
+          sharedPersistence: true,
+        }),
+        runtime,
+      );
+      clusters.push(cluster);
+      await cluster.start();
+      const { owner } = await cluster.route('session');
+      (await cluster.admit(owner))();
+      const release = cluster.release('session');
+      await delay(20);
+      expect((await ctx.clusterProvider.get('session'))?.phase).toBe('draining');
+      await expect(cluster.admit(owner)).rejects.toMatchObject({ code: 'stale-owner' });
+      finish();
+      expect(await release).toBe(true);
+    });
+
+    it('requires shared persistence before idle migration', async () => {
+      const ctx = new Context();
+      await provider(randomUUID(), ctx);
+      const runtime: ClusterRuntime = {
+        open: async () => {},
+        busy: () => false,
+        activeRuns: () => 0,
+        close: async () => {},
+        fence: async () => {},
+      };
+      const cluster = new Cluster(
+        ctx,
+        resolveConfig({
+          provider: 'external',
+          nodeId: 'A',
+          advertiseUrl: 'http://node-a:9100',
+          secret: 'a'.repeat(32),
+        }),
+        runtime,
+      );
+      clusters.push(cluster);
+      await cluster.start();
+      const { owner } = await cluster.route('session');
+      (await cluster.admit(owner))();
+      await expect(cluster.release('session')).rejects.toMatchObject({
+        code: 'shared-persistence-required',
+      });
+    });
+
+    it('reassigns an expired reservation without fencing a process that never opened the Session', async () => {
+      const value = await provider();
+      await value.register(node('A'), 30_000);
+      await value.register(node('B'), 30_000);
+      const reserved = await value.acquire('unopened', ['A'], 50);
+      expect(reserved.phase).toBe('reserved');
+      await delay(70);
+      const fresh = await value.acquire('unopened', ['B'], 30_000);
+      expect(fresh.nodeId).toBe('B');
+      expect(fresh.generation).toBe(2);
+      expect(await value.renew(reserved, 30_000)).toBeUndefined();
+    });
+
+    it('expires abandoned reservation capacity without retaining stale counters', async () => {
+      const value = await provider();
+      await value.register({ ...node('A'), maxSessions: 1 }, 30_000);
+      await value.acquire('abandoned', ['A'], 30);
+      await expect(value.acquire('fresh', ['A'], 30_000)).rejects.toMatchObject({
+        code: 'no-node-capacity',
+      });
+      await delay(50);
+      expect((await value.acquire('fresh', ['A'], 30_000)).nodeId).toBe('A');
+    });
+
+    it('loads the Cordis class Provider and injects it after connection readiness', async () => {
+      const ctx = new Context();
+      let injected = false;
+      backend.install(ctx, randomUUID());
+      ctx.inject(['clusterProvider'], (scope) => {
+        scope.effect(async () => {
+          await scope.clusterProvider.register(node('injected'), 30_000);
+          injected = true;
+          return () => {};
+        });
+      });
+      try {
+        await until(() => injected);
+        expect((await ctx.get('clusterProvider')!.nodes())[0]?.id).toBe('injected');
+      } finally {
+        await ctx.fiber.dispose();
+      }
+    });
+
+    it('keeps node heartbeats running while a slow handle is being disposed', async () => {
+      const ctx = new Context();
+      await provider(randomUUID(), ctx);
+      let finish!: () => void;
+      const disposal = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const runtime: ClusterRuntime = {
+        open: async () => {},
+        busy: () => false,
+        activeRuns: () => 0,
+        close: () => disposal,
+        fence: vi.fn(async () => {}),
+      };
+      const cluster = new Cluster(
+        ctx,
+        resolveConfig({
+          provider: 'external',
+          nodeId: 'A',
+          advertiseUrl: 'http://node-a:9100',
+          secret: 'a'.repeat(32),
+          sharedPersistence: true,
+          heartbeatMs: 30,
+          leaseMs: 150,
+          idleMs: 20,
+        }),
+        runtime,
+      );
+      clusters.push(cluster);
+      await cluster.start();
+      const { owner } = await cluster.route('slow');
+      (await cluster.admit(owner))();
+      await until(async () => (await ctx.clusterProvider.get('slow'))?.phase === 'draining');
+      await delay(200);
+      expect(() => cluster.assertHealthy()).not.toThrow();
+      expect(runtime.fence).not.toHaveBeenCalled();
+      finish();
+      await until(async () => (await ctx.clusterProvider.get('slow'))?.phase === 'released');
+    });
+
+    it('fences the runtime when its node lease disappears and refuses further work', async () => {
+      const ctx = new Context();
+      const value = await provider(randomUUID(), ctx);
+      const runtime: ClusterRuntime = {
+        open: async () => {},
+        busy: () => true,
+        activeRuns: () => 1,
+        close: async () => {},
+        fence: vi.fn(async () => {}),
+      };
+      const cluster = new Cluster(
+        ctx,
+        resolveConfig({
+          provider: 'external',
+          nodeId: 'A',
+          advertiseUrl: 'http://node-a:9100',
+          secret: 'a'.repeat(32),
+        }),
+        runtime,
+      );
+      clusters.push(cluster);
+      await cluster.start();
+      await value.fenceNode('A', cluster.instanceId);
+      await cluster.tick();
+      expect(runtime.fence).toHaveBeenCalledOnce();
+      await expect(cluster.route('new')).rejects.toMatchObject({ code: 'node-fenced' });
+    });
+
+    it('retries a failed Session open while renewing its existing assignment', async () => {
+      const ctx = new Context();
+      await provider(randomUUID(), ctx);
+      const open = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('storage temporarily unavailable'))
+        .mockResolvedValue(undefined);
+      const runtime: ClusterRuntime = {
+        open,
+        busy: () => false,
+        activeRuns: () => 0,
+        close: async () => {},
+        fence: async () => {},
+      };
+      const cluster = new Cluster(
+        ctx,
+        resolveConfig({
+          provider: 'external',
+          nodeId: 'A',
+          advertiseUrl: 'http://node-a:9100',
+          secret: 'a'.repeat(32),
+        }),
+        runtime,
+      );
+      clusters.push(cluster);
+      await cluster.start();
+      const { owner } = await cluster.route('retry');
+      await expect(cluster.admit(owner)).rejects.toThrow('storage temporarily');
+      await cluster.tick();
+      (await cluster.admit(owner))();
+      expect(open).toHaveBeenCalledTimes(2);
+    });
+  });
+}
