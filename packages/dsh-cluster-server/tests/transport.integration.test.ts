@@ -13,6 +13,8 @@ import type { ProviderTestBackend } from './provider-contract.ts';
 import { object, record, type JsonObject } from '../src/routing.ts';
 import { ClusterTransport } from '../src/transport.ts';
 import { port, pgAvailable, redisAvailable, until } from './helpers.ts';
+import { ClusterClient } from '../../dsh-cluster-client/src/relay.ts';
+import { resolveConfig as clientConfig } from '../../dsh-cluster-client/src/config.ts';
 
 interface Backend {
   origin: string;
@@ -275,6 +277,39 @@ for (const backendType of [
             clusterNodes.map((node) => ({ nodeId: node.id, url: node.origin })),
           ),
         });
+      });
+
+      it('routes a client-only machine to workers and lets a machine running both roles execute', async () => {
+        const client = new ClusterClient(clientConfig({ members: [clusterNodes[1]!.origin] }));
+        const server = createServer((req, res) => {
+          void client.http(req, res);
+        });
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/__dsh_cluster_client`;
+        try {
+          const owners: unknown[] = [];
+          for (let i = 0; i < 3; i++) {
+            const response = await fetch(`${url}/api/session/create`, {
+              method: 'POST',
+              body: JSON.stringify({
+                type: 'client-request',
+                rpcId: randomUUID(),
+                method: 'session/create',
+                payload: { args: { request: {} } },
+              }),
+            });
+            const body = record(await response.json(), 'client response');
+            owners.push(record(record(body.result, 'result').value, 'value').node);
+          }
+          expect(new Set(owners)).toEqual(new Set(['A', 'B', 'C']));
+          expect(client.status().members).toHaveLength(3);
+          // The local UI can live on B itself; its client still uses the same cluster placement.
+          expect(owners).toContain('B');
+        } finally {
+          await client.close();
+          await closeServer(server);
+        }
       });
 
       it('routes two Sessions inside one WebSocket to different execution nodes', async () => {

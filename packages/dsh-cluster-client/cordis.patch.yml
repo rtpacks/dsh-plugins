@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-cluster-client
+      name: dsh-cluster-client
+      disabled: true

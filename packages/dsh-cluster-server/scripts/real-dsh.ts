@@ -179,6 +179,11 @@ try {
   for (const id of ['A', 'B', 'C'])
     nodes.push({ id, port: await freePort(), nativePort: await freePort() });
   const origins = nodes.map((node) => `http://127.0.0.1:${node.port}`);
+  const clientPlugin = pathToFileURL(resolve(root, '../dsh-cluster-client/lib/index.js')).href;
+  const clientProbe = pathToFileURL(
+    resolve(root, '../dsh-cluster-client/scripts/client-probe.ts'),
+  ).href;
+  const clientPrefix = '/__dsh_cluster_client';
   for (const [index, node] of nodes.entries()) {
     const home = join(directory, node.id);
     await mkdir(home);
@@ -204,9 +209,13 @@ try {
       node.id === 'B'
         ? `    - id: cluster-provider-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/provider-probe.ts')).href)}\n      config: ${JSON.stringify({ provider: driver, config: { url: driver === 'pg' ? pgUrl : redisUrl, namespace } })}\n`
         : '';
+    const clientPatch =
+      node.id === 'B'
+        ? `    - id: dsh-cluster-client\n      name: ${JSON.stringify(clientPlugin)}\n      config: ${JSON.stringify({ members: [origins[0]], heartbeatMs: 1000 })}\n    - id: client-probe\n      name: ${JSON.stringify(clientProbe)}\n`
+        : '';
     await writeFile(
       patch,
-      `- id: session-title-llm\n  disabled: true\n- insert:\n${providerPatch}    - id: dsh-cluster-server\n      name: ${JSON.stringify(pathToFileURL(join(root, 'lib/index.js')).href)}\n      config: ${JSON.stringify(config)}\n    - id: cluster-approval-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/approval-probe.ts')).href)}\n    - id: cluster-lifecycle-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/lifecycle-probe.ts')).href)}\n`,
+      `- id: session-title-llm\n  disabled: true\n- insert:\n${providerPatch}    - id: dsh-cluster-server\n      name: ${JSON.stringify(pathToFileURL(join(root, 'lib/index.js')).href)}\n      config: ${JSON.stringify(config)}\n${clientPatch}    - id: cluster-approval-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/approval-probe.ts')).href)}\n    - id: cluster-lifecycle-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/lifecycle-probe.ts')).href)}\n`,
     );
     const child = spawn(
       process.execPath,
@@ -292,6 +301,129 @@ try {
   assert.equal((await rpc(2, 'session/list')).value.items.length, 3);
   pass('all entrances route the same Session consistently and return a merged catalog');
 
+  // A fourth DSH is a local client only: no coordinator config and no worker registration.
+  const clientHome = join(directory, 'client-only');
+  await mkdir(clientHome);
+  const clientPort = await freePort();
+  const clientOrigin = `http://127.0.0.1:${clientPort}`;
+  const clientPatchFile = join(clientHome, 'client.patch.yml');
+  await writeFile(
+    clientPatchFile,
+    `- insert:\n    - id: dsh-cluster-client\n      name: ${JSON.stringify(clientPlugin)}\n      config: ${JSON.stringify({ members: [origins[0]], heartbeatMs: 1000 })}\n    - id: client-probe\n      name: ${JSON.stringify(clientProbe)}\n`,
+  );
+  const localChild = spawn(
+    process.execPath,
+    [
+      resolve(cli),
+      'web',
+      '--patch',
+      clientPatchFile,
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(clientPort),
+      '--no-open',
+    ],
+    {
+      cwd: dirname(dirname(resolve(cli))),
+      env: { ...process.env, DSH_HOME: clientHome, DSH_TELEMETRY: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  children.push(localChild);
+  for (const source of [localChild.stdout, localChild.stderr])
+    source.on('data', (chunk) => {
+      void appendFile(join(directory, 'client-only.log'), chunk);
+    });
+  await until(
+    async () => {
+      if (localChild.exitCode !== null)
+        throw new Error(`local client exited; inspect ${directory}`);
+      return fetch(`${clientOrigin}/__cluster_test/client`).then(
+        (response) => response.ok,
+        () => false,
+      );
+    },
+    'local DSH client',
+    90_000,
+  );
+  async function clientCookie(origin: string): Promise<string> {
+    const info = (await (await fetch(`${origin}/__cluster_test/client`)).json()) as {
+      authenticatedUrl: string;
+    };
+    const response = await fetch(info.authenticatedUrl, { redirect: 'manual' });
+    assert.equal(response.status, 303);
+    return response.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ');
+  }
+  const localCookie = await clientCookie(clientOrigin);
+  const html = await (await fetch(clientOrigin, { headers: { cookie: localCookie } })).text();
+  assert(html.includes('__DSH_TRANSPORT__'));
+  assert(html.includes(clientPrefix));
+  async function clientRpc(origin: string, cookie: string, method: string, request: JsonObject) {
+    const response = await fetch(`${origin}${clientPrefix}/api/${method}`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: randomUUID(),
+        method,
+        payload: { args: { request } },
+      }),
+    });
+    const result = (await response.json()) as RpcReply<SessionCreateValue>;
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.result?.ok, true, JSON.stringify(result));
+    return { node: response.headers.get('x-dsh-cluster-node'), value: result.result!.value };
+  }
+  const localSessions = [];
+  for (let i = 0; i < 3; i++)
+    localSessions.push(await clientRpc(clientOrigin, localCookie, 'session/create', {}));
+  assert.deepEqual(new Set(localSessions.map((session) => session.node)), new Set(['A', 'B', 'C']));
+  const diagnostics = (await (await fetch(`${clientOrigin}/__cluster_test/client`)).json()) as {
+    calls: number;
+  };
+  assert.equal(diagnostics.calls, 0);
+  const members = (await (await fetch(`${origins[0]}/cluster/members`)).json()) as {
+    members: { nodeId: string }[];
+  };
+  assert.equal(members.members.length, 3);
+  pass(
+    'a client-only DSH injects the official carrier and creates Sessions on remote workers without local execution',
+  );
+  const bothOrigin = `http://127.0.0.1:${nodes[1]!.nativePort}`;
+  const bothCookie = await clientCookie(bothOrigin);
+  const bothSessions = [];
+  for (let i = 0; i < 3; i++)
+    bothSessions.push(await clientRpc(bothOrigin, bothCookie, 'session/create', {}));
+  assert(bothSessions.some((session) => session.node === 'B'));
+  pass('one DSH can run client and server together and is eligible for cluster execution');
+  const localSocket = new WebSocket(
+    `${clientOrigin.replace('http:', 'ws:')}${clientPrefix}/api/remote.mux`,
+    { headers: { cookie: localCookie }, origin: clientOrigin },
+  );
+  sockets.push(localSocket);
+  const localFrames: ProbeFrame[] = [];
+  localSocket.on('message', (data) => localFrames.push(JSON.parse(data.toString()) as ProbeFrame));
+  await once(localSocket, 'open');
+  localSocket.send(
+    JSON.stringify({
+      type: 'open',
+      streamId: 'local-follow',
+      endpoint: 'session/follow',
+      payload: {
+        args: { request: { address: { kind: 'session', sessionId }, assistantStream: true } },
+      },
+    }),
+  );
+  await until(
+    () => localFrames.find((frame) => frame.value?.type === 'snapshot'),
+    'local client receives official remote follow snapshot',
+  );
+  pass('local client relays native WebSocket subscriptions to a remote Session');
+
   async function page(index: number, sessions: readonly string[]) {
     const ws = new WebSocket(`${origins[index]!.replace('http:', 'ws:')}/api/remote.mux`, {
       origin: origins[index]!,
@@ -344,7 +476,7 @@ try {
     mode: 'queue',
     content: [{ type: 'text', text: 'Exercise native DSH cluster routing.' }],
   };
-  await rpc(2, 'session/prompt', prompt);
+  await clientRpc(clientOrigin, localCookie, 'session/prompt', prompt);
   const approval = await until(
     () =>
       first.frames.find(

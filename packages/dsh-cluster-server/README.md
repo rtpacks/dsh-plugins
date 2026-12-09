@@ -75,3 +75,5 @@ dsh web --patch /path/to/cordis.pg.patch.yml --host 127.0.0.1 --port 3080 --no-o
 ```
 
 将现有 Nginx 的请求转发到各节点的 `3081` 端口，参考 [Nginx 配置示例](examples/nginx.conf)。访问 Nginx 对应的页面地址即可使用。
+
+也可以直接访问任意 worker 的 `3081`，新会话同样参与集群分配。本机 DSH 页面连接远程集群时，安装 [dsh-cluster-client](../dsh-cluster-client/README.md)，配置一个或多个入口即可。

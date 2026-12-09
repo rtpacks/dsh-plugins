@@ -75,3 +75,5 @@ dsh web --patch /path/to/cordis.pg.patch.yml --host 127.0.0.1 --port 3080 --no-o
 ```
 
 Configure your existing Nginx to forward requests to port `3081` on each node. See the [Nginx configuration example](examples/nginx.conf), then open the page through Nginx.
+
+You can also open any worker's `3081` directly; new sessions still participate in cluster placement. To connect a local DSH page to the cluster, install [dsh-cluster-client](../dsh-cluster-client/README.en.md) and configure one or more entries.

@@ -83,3 +83,5 @@ dsh plugin --profile web add /tmp/<插件名>.tgz
 | 插件                                                        | 功能                                                           |
 | ----------------------------------------------------------- | -------------------------------------------------------------- |
 | [dsh-cluster-server](packages/dsh-cluster-server/README.md) | 多节点会话分配、请求转发和多页面观看，支持 Redis 或 PostgreSQL |
+
+[dsh-cluster-client](packages/dsh-cluster-client/README.md)：本机 DSH Web 连接远程集群，支持 members 与入口切换。
