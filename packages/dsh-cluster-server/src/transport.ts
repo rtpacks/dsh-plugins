@@ -203,6 +203,14 @@ export class ClusterTransport {
       this.json(res, { nodeId: this.config.nodeId, instanceId: this.cluster.instanceId });
       return;
     }
+    if (url.pathname === '/cluster/members' && req.method === 'GET') {
+      const nodes = await this.cluster.nodes();
+      this.json(res, {
+        nodeId: this.config.nodeId,
+        members: nodes.map((node) => ({ nodeId: node.id, url: node.url })),
+      });
+      return;
+    }
     if (
       req.method === 'POST' &&
       url.pathname.startsWith('/api/') &&

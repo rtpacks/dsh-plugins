@@ -206,7 +206,7 @@ try {
         : '';
     await writeFile(
       patch,
-      `- id: session-title-llm\n  disabled: true\n- insert:\n${providerPatch}    - id: dsh-cluster\n      name: ${JSON.stringify(pathToFileURL(join(root, 'lib/index.js')).href)}\n      config: ${JSON.stringify(config)}\n    - id: cluster-approval-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/approval-probe.ts')).href)}\n    - id: cluster-lifecycle-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/lifecycle-probe.ts')).href)}\n`,
+      `- id: session-title-llm\n  disabled: true\n- insert:\n${providerPatch}    - id: dsh-cluster-server\n      name: ${JSON.stringify(pathToFileURL(join(root, 'lib/index.js')).href)}\n      config: ${JSON.stringify(config)}\n    - id: cluster-approval-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/approval-probe.ts')).href)}\n    - id: cluster-lifecycle-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/lifecycle-probe.ts')).href)}\n`,
     );
     const child = spawn(
       process.execPath,

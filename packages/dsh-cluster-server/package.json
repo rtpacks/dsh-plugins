@@ -1,5 +1,5 @@
 {
-  "name": "dsh-cluster",
+  "name": "dsh-cluster-server",
   "version": "0.1.0",
   "private": true,
   "description": "Session-scoped DSH cluster routing and pluggable distributed coordination",
@@ -18,6 +18,7 @@
     "README.md",
     "README.en.md",
     "CONFIG.md",
+    "cordis.patch.yml",
     "examples"
   ],
   "engines": {
@@ -26,10 +27,10 @@
   "scripts": {
     "build": "vite build --config ../../vite.config.ts && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster --passWithNoTests",
-    "test:watch": "vitest --root ../.. --config vitest.config.ts packages/dsh-cluster",
+    "test": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster-server --passWithNoTests",
+    "test:watch": "vitest --root ../.. --config vitest.config.ts packages/dsh-cluster-server",
     "prepack": "pnpm build",
-    "test:integration": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster/tests/redis.integration.test.ts packages/dsh-cluster/tests/pg.integration.test.ts packages/dsh-cluster/tests/transport.integration.test.ts",
+    "test:integration": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster-server/tests/redis.integration.test.ts packages/dsh-cluster-server/tests/pg.integration.test.ts packages/dsh-cluster-server/tests/transport.integration.test.ts",
     "test:real": "node scripts/real-dsh.ts"
   },
   "peerDependencies": {
@@ -78,6 +79,11 @@
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-jobs": {
       "optional": true
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
     }
   }
 }

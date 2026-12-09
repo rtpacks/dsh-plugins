@@ -266,6 +266,17 @@ for (const backendType of [
         expect(catalog.value.items).toHaveLength(3);
       });
 
+      it('advertises healthy members without exposing coordination or ownership credentials', async () => {
+        const response = await fetch(`${clusterNodes[0]!.origin}/cluster/members`);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          nodeId: 'A',
+          members: expect.arrayContaining(
+            clusterNodes.map((node) => ({ nodeId: node.id, url: node.origin })),
+          ),
+        });
+      });
+
       it('routes two Sessions inside one WebSocket to different execution nodes', async () => {
         const a = await rpc(0, 'session/create', {});
         const b = await rpc(0, 'session/create', {});
