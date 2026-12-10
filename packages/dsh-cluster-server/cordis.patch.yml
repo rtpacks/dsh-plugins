@@ -1,0 +1,5 @@
+# Install into the official web profile; backend packages are chosen by the deployment.
+- insert:
+    - id: dsh-cluster-coordinator
+      name: dsh-cluster-coordinator
+      disabled: true

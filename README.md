@@ -80,8 +80,8 @@ dsh plugin --profile web add /tmp/<插件名>.tgz
 
 ## 已有插件
 
-| 插件                                                        | 功能                                                           |
-| ----------------------------------------------------------- | -------------------------------------------------------------- |
-| [dsh-cluster-coordinator](packages/dsh-cluster-coordinator/README.md) | 多节点会话分配、请求转发和多页面观看，支持 Redis 或 PostgreSQL |
-
-[dsh-cluster-client](packages/dsh-cluster-client/README.md)：本机 DSH Web 连接远程集群，支持 members 与入口切换。
+| 插件                                                                  | 功能                                                             |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| [dsh-cluster-coordinator](packages/dsh-cluster-coordinator/README.md) | 协调插件：节点发现、会话分配、归属、租约和请求转发               |
+| [dsh-cluster-client](packages/dsh-cluster-client/README.md)           | 客户端插件：连接集群、成员发现和入口切换                         |
+| [dsh-cluster-server](packages/dsh-cluster-server/README.md)           | 服务端 Bundle：组合 DSH Web、coordinator、所选会话后端和启动监督 |

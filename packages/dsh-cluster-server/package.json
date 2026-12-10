@@ -1,0 +1,73 @@
+{
+  "name": "dsh-cluster-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DSH Web cluster server bundle and supervised worker launcher",
+  "type": "module",
+  "license": "UNLICENSED",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "bin": {
+    "dsh-cluster-server": "./bin/server.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./worker-identity": {
+      "types": "./lib/worker-identity.d.ts",
+      "import": "./lib/worker-identity.js"
+    },
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "lib",
+    "bin",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "CONFIG.md",
+    "examples",
+    "deploy"
+  ],
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "vite build --config vite.config.ts && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster-server",
+    "test:recovery": "node scripts/recovery.ts",
+    "prepack": "pnpm build"
+  },
+  "dependencies": {
+    "dsh-cluster-coordinator": "workspace:*"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.1 <5",
+    "@deepseek-ai/dsh": ">=0.2.2-rc.5 <0.3"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "catalog:",
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-jobs": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-llm-mock-server": "0.2.2-rc.5",
+    "@morlay/better-session": "0.1.14",
+    "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.1",
+    "pg": "^8.23.1",
+    "ws": "^8.18.3",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}
