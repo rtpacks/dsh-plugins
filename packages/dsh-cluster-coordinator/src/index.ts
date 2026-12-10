@@ -21,7 +21,7 @@ export type { Config, ResolvedConfig } from './config.ts';
 export { DshRuntime } from './dsh.ts';
 export { ClusterTransport } from './transport.ts';
 
-export const name = 'dsh-cluster-server';
+export const name = 'dsh-cluster-coordinator';
 export const inject = [
   'webServer',
   'connection',

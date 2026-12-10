@@ -1,12 +1,14 @@
-# Each node uses this patch with its own NODE_ID and ADVERTISE_URL.
-# The DSH native listener stays on loopback; Nginx forwards to the cluster listener.
-- id: dsh-cluster-server
+# Same namespace/database on all nodes; each node has its own ID and address.
+- id: dsh-cluster-coordinator
   disabled: false
   config:
-    provider: redis
-    redis:
-      url: !!js process.env.DSH_CLUSTER_REDIS_URL
-      namespace: luwu-dsh
+    provider: pg
+    pg:
+      url: !!js process.env.DSH_CLUSTER_DATABASE_URL
+      namespace: dsh-cluster
+      maxConnections: 10
+      connectTimeoutMs: 5000
+      queryTimeoutMs: 5000
     nodeId: !!js process.env.DSH_CLUSTER_NODE_ID
     advertiseUrl: !!js process.env.DSH_CLUSTER_ADVERTISE_URL
     secret: !!js process.env.DSH_CLUSTER_SECRET

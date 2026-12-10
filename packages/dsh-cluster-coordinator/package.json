@@ -1,5 +1,5 @@
 {
-  "name": "dsh-cluster-server",
+  "name": "dsh-cluster-coordinator",
   "version": "0.1.0",
   "private": true,
   "description": "Session-scoped DSH cluster routing and pluggable distributed coordination",
@@ -27,10 +27,10 @@
   "scripts": {
     "build": "vite build --config ../../vite.config.ts && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster-server --passWithNoTests",
-    "test:watch": "vitest --root ../.. --config vitest.config.ts packages/dsh-cluster-server",
+    "test": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster-coordinator --passWithNoTests",
+    "test:watch": "vitest --root ../.. --config vitest.config.ts packages/dsh-cluster-coordinator",
     "prepack": "pnpm build",
-    "test:integration": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster-server/tests/redis.integration.test.ts packages/dsh-cluster-server/tests/pg.integration.test.ts packages/dsh-cluster-server/tests/transport.integration.test.ts",
+    "test:integration": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster-coordinator/tests/redis.integration.test.ts packages/dsh-cluster-coordinator/tests/pg.integration.test.ts packages/dsh-cluster-coordinator/tests/transport.integration.test.ts",
     "test:real": "node scripts/real-dsh.ts"
   },
   "peerDependencies": {

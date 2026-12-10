@@ -1,4 +1,0 @@
-- insert:
-    - id: dsh-cluster-server
-      name: dsh-cluster-server
-      disabled: true
