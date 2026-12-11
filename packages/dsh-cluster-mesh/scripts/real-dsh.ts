@@ -198,9 +198,9 @@ try {
         : { redis: { url: redisUrl, namespace } }),
       allowedOrigins: origins,
       heartbeatMs: 1000,
-      leaseMs: 10_000,
+      heartbeatTtlMs: 10_000,
       sessionAffinity: 'migratable',
-      idleMs: 3_600_000,
+      sessionAffinityMs: 3_600_000,
       workspaceRoot: join(home, 'workspaces'),
     };
     const patch = join(home, 'cluster.patch.yml');

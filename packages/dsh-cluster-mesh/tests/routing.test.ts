@@ -34,6 +34,35 @@ describe('DSH wire routing', () => {
     ).toThrow('does not match');
   });
 
+  it('uses official descriptor lookup and context wires without guessing their names', () => {
+    const lookup = {
+      invocation: { kind: 'direct' },
+      parameters: [{ source: 'lookup', lookup: 'agent', wire: 'target' }],
+    };
+    expect(sessionOf({ args: { target: 'owner-session', query: '' } }, lookup)).toBe(
+      'owner-session',
+    );
+    expect(
+      sessionOf(
+        { args: { scopeId: 'owner-session' } },
+        { invocation: { kind: 'context', context: 'agent', wire: 'scopeId' }, parameters: [] },
+      ),
+    ).toBe('owner-session');
+    expect(() => sessionOf({ args: {} }, lookup)).toThrow('invalid');
+    expect(() =>
+      sessionOf({ args: { target: 'one', request: { sessionId: 'two' } } }, lookup),
+    ).toThrow('multiple');
+    expect(
+      sessionOf(
+        { args: { target: 'unrelated' } },
+        {
+          invocation: { kind: 'direct' },
+          parameters: [{ source: 'lookup', lookup: 'workspace', wire: 'target' }],
+        },
+      ),
+    ).toBeUndefined();
+  });
+
   it('assigns new identities before routing create, keeping supplied identities stable', () => {
     const request = parseRpc(
       {
@@ -70,7 +99,12 @@ describe('DSH wire routing', () => {
       nodeUrl: 'http://node-a:9100',
       secret: 'a'.repeat(32),
     };
-    expect(resolveConfig(config).sessionAffinity).toBe('migratable');
+    expect(resolveConfig(config)).toMatchObject({
+      sessionAffinity: 'migratable',
+      heartbeatMs: 1000,
+      heartbeatTtlMs: 10000,
+      sessionAffinityMs: 180000,
+    });
     expect(resolveConfig(config).listen).toEqual({ host: '127.0.0.1', port: 9100 });
     expect(resolveConfig({ ...config, listen: '0.0.0.0' }).listen).toEqual({
       host: '0.0.0.0',
@@ -89,7 +123,7 @@ describe('DSH wire routing', () => {
     expect(() =>
       resolveConfig({ ...config, sessionAffinity: 'invalid' as unknown as 'pinned' }),
     ).toThrow('sessionAffinity');
-    expect(() => resolveConfig({ ...config, heartbeatMs: 15_000, leaseMs: 30_000 })).toThrow(
+    expect(() => resolveConfig({ ...config, heartbeatMs: 15_000, heartbeatTtlMs: 30_000 })).toThrow(
       '3 * heartbeatMs',
     );
     expect(() => resolveConfig({ ...config, secret: 'short' })).toThrow('32 bytes');

@@ -67,8 +67,8 @@ export class Cluster extends Service {
 
   async start(): Promise<void> {
     const started = performance.now();
-    await this.ctx.clusterProvider.register(this.node(), this.config.leaseMs);
-    this.healthyUntil = started + this.config.leaseMs;
+    await this.ctx.clusterProvider.register(this.node(), this.config.heartbeatTtlMs);
+    this.healthyUntil = started + this.config.heartbeatTtlMs;
     this.timer = setInterval(() => {
       void this.tick().catch((error: unknown) => this.ctx.logger.warn(error));
     }, this.config.heartbeatMs);
@@ -119,7 +119,7 @@ export class Cluster extends Service {
       this.ctx.clusterProvider.acquire(
         sessionId,
         nodes.map((node) => node.id).sort(),
-        this.config.leaseMs,
+        this.config.heartbeatTtlMs,
       );
     let owner: SessionOwnership;
     try {
@@ -146,48 +146,9 @@ export class Cluster extends Service {
   }
 
   private async recoverOwner(owner: SessionOwnership): Promise<void> {
-    const previousNode = await this.ctx.clusterProvider.getNode(owner.nodeId);
-    if (previousNode?.instanceId === owner.instanceId) {
-      let response: Response | undefined;
-      try {
-        response = await fetch(new URL('/cluster/health', previousNode.url), {
-          redirect: 'manual',
-          signal: AbortSignal.timeout(this.config.probeTimeoutMs),
-        });
-        const health = (await response.json()) as {
-          nodeId?: string;
-          instanceId?: string;
-          error?: { code?: string };
-        };
-        if (response.ok && health.nodeId === owner.nodeId && health.instanceId === owner.instanceId)
-          throw new ClusterError(
-            'owner-still-reachable',
-            'Expired owner still reports healthy; retry after it loses its lease',
-          );
-        if (!response.ok && !(response.status === 503 && health.error?.code === 'node-fenced'))
-          throw new ClusterError(
-            'owner-probe-failed',
-            'Owner probe returned an unexpected response',
-          );
-        if (
-          response.ok &&
-          (typeof health.nodeId !== 'string' || typeof health.instanceId !== 'string')
-        )
-          throw new ClusterError('owner-probe-failed', 'Owner probe returned an invalid identity');
-      } catch (error) {
-        if (error instanceof ClusterError) throw error;
-        if (response)
-          throw new ClusterError(
-            'owner-probe-failed',
-            'Owner probe returned an unreadable response',
-          );
-        // A transport failure alone grants no ownership: the Provider rechecks both
-        // lease deadlines and the complete previous token atomically below.
-      }
-    }
     this.assertHealthy();
-    // A concurrent ingress may already have replaced this assignment. In either
-    // case route() reacquires through the Provider's atomic checks, never this snapshot.
+    // The ingress requests retirement; the Provider atomically rechecks the exact
+    // assignment and its node heartbeat. A refreshed heartbeat prevents retirement.
     await this.ctx.clusterProvider.retireExpired(owner);
   }
 
@@ -196,7 +157,7 @@ export class Cluster extends Service {
     this.assertHealthy();
     if (owner.nodeId !== this.config.nodeId || owner.instanceId !== this.instanceId)
       throw new ClusterError('stale-owner', 'request targets another process', 409);
-    const current = await this.ctx.clusterProvider.renew(owner, this.config.leaseMs);
+    const current = await this.ctx.clusterProvider.renew(owner, this.config.heartbeatTtlMs);
     this.assertHealthy();
     if (!current || current.phase !== 'active')
       throw new ClusterError('stale-owner', 'Session ownership changed', 409);
@@ -259,7 +220,7 @@ export class Cluster extends Service {
     if (
       !state ||
       state.owner.phase !== 'active' ||
-      !(await this.ctx.clusterProvider.renew(state.owner, this.config.leaseMs))
+      !(await this.ctx.clusterProvider.renew(state.owner, this.config.heartbeatTtlMs))
     )
       throw new ClusterError('stale-owner', 'Session has no valid local execution owner', 409);
     this.assertHealthy();
@@ -287,20 +248,22 @@ export class Cluster extends Service {
   private async maintain(): Promise<void> {
     this.assertHealthy();
     const started = performance.now();
-    const node = await this.ctx.clusterProvider.heartbeat(this.node(), this.config.leaseMs);
+    const node = await this.ctx.clusterProvider.heartbeat(this.node(), this.config.heartbeatTtlMs);
     if (!node) {
       await this.fence();
       return;
     }
     // Use request-start monotonic time; a delayed response never extends local safety.
-    if (started + this.config.leaseMs <= performance.now()) {
+    if (started + this.config.heartbeatTtlMs <= performance.now()) {
       await this.fence();
       return;
     }
-    this.healthyUntil = started + this.config.leaseMs;
+    this.healthyUntil = started + this.config.heartbeatTtlMs;
     const states = [...this.local];
     const renewed = await Promise.all(
-      states.map(([, state]) => this.ctx.clusterProvider.renew(state.owner, this.config.leaseMs)),
+      states.map(([, state]) =>
+        this.ctx.clusterProvider.renew(state.owner, this.config.heartbeatTtlMs),
+      ),
     );
     for (const [index, [id, state]] of states.entries()) {
       const owner = renewed[index];
@@ -319,7 +282,7 @@ export class Cluster extends Service {
         !busy &&
         !state.requests &&
         (state.owner.phase === 'draining' ||
-          performance.now() - state.lastFinished >= this.config.idleMs)
+          performance.now() - state.lastFinished >= this.config.sessionAffinityMs)
       ) {
         // Persistence/handle teardown can take longer than a heartbeat. Renew independently.
         void this.release(id).catch((error: unknown) => this.ctx.logger.warn(error));

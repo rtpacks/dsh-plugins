@@ -7,7 +7,7 @@ import {
   type RemoteStreamServerMessage,
 } from '@deepseek-ai/dsh-api-gateway/stream-protocol';
 import { ClusterError, type ClusterNode } from './provider.ts';
-import { object, sessionOf, type JsonObject } from './routing.ts';
+import { object, type JsonObject } from './routing.ts';
 import type { ClusterTransport } from './transport.ts';
 
 interface Hop {
@@ -70,6 +70,7 @@ export class MuxConnection {
   }
 
   private receive(frame: RemoteStreamClientMessage): void {
+    if (this.closed) return;
     this.alive = true;
     this.transport.cluster.assertHealthy();
     if (frame.type === 'open') {
@@ -79,7 +80,7 @@ export class MuxConnection {
       const stream: LogicalStream = {
         id: frame.streamId,
         endpoint: frame.endpoint,
-        sessionId: sessionOf(frame.payload),
+        sessionId: this.transport.sessionOf(frame.endpoint, frame.payload),
         clientId: randomUUID(),
         hops: [],
         pending: [],
@@ -153,13 +154,9 @@ export class MuxConnection {
             this.fail(stream, error);
           }
         });
-        socket.on('error', (error) => this.fail(stream, error));
+        socket.on('error', () => this.reconnect());
         socket.on('close', () => {
-          if (!stream.closed)
-            this.fail(
-              stream,
-              new Error('execution stream disconnected; reconnect with the DSH cursor'),
-            );
+          if (!stream.closed) this.reconnect();
         });
         await new Promise<void>((resolve, reject) => {
           socket.once('error', reject);
@@ -199,7 +196,7 @@ export class MuxConnection {
       return;
     }
     if (frame.type === 'end') {
-      this.fail(stream, new Error('a cluster event source ended'));
+      this.reconnect();
       return;
     }
     const value = frame.value;
@@ -278,6 +275,16 @@ export class MuxConnection {
 
   private fail(stream: LogicalStream, error: unknown): void {
     if (stream.closed) return;
+    // Carrier/placement failures must reach official Connection recovery as socket
+    // loss. A wire business error only ends this stream and can strand its UI.
+    if (
+      !(error instanceof ClusterError) ||
+      error.status >= 500 ||
+      ['stale-owner', 'session-draining', 'missing-owner'].includes(error.code)
+    ) {
+      this.reconnect();
+      return;
+    }
     this.send(this.socket, {
       type: 'error',
       streamId: stream.id,
@@ -288,6 +295,14 @@ export class MuxConnection {
       },
     });
     this.stop(stream);
+  }
+
+  private reconnect(): void {
+    if (this.closed) return;
+    this.closed = true;
+    clearInterval(this.heartbeat);
+    for (const stream of this.streams.values()) this.stop(stream);
+    this.socket.close(1012, 'cluster stream unavailable; reconnect');
   }
 
   private stop(stream: LogicalStream): void {

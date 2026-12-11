@@ -269,7 +269,7 @@ export class PGClusterProvider extends ClusterProvider {
         WHERE s.namespace=$1 AND s.session_id=$2 AND s.node_id=$3 AND s.instance_id=$4
         AND s.generation=$5 AND s.token=$6 AND s.phase<>'released'
         AND (EXISTS(SELECT 1 FROM dsh_cluster_fenced f WHERE f.namespace=s.namespace AND f.instance_id=s.instance_id)
-          OR (s.lease_until<=clock_timestamp() AND NOT EXISTS(
+          OR (NOT EXISTS(
             SELECT 1 FROM dsh_cluster_nodes n WHERE n.namespace=s.namespace AND n.node_id=s.node_id
             AND n.instance_id=s.instance_id AND n.expires_at>clock_timestamp())))
         ON CONFLICT(namespace,instance_id) DO UPDATE SET node_id=EXCLUDED.node_id
@@ -307,7 +307,7 @@ export class PGClusterProvider extends ClusterProvider {
   async acquire(
     sessionId: string,
     candidates: readonly string[],
-    leaseMs: number,
+    ttlMs: number,
   ): Promise<SessionOwnership> {
     await this.connect();
     // Existing routes are reads; steady-state traffic does not take the placement lock.
@@ -354,7 +354,7 @@ export class PGClusterProvider extends ClusterProvider {
         ON CONFLICT(namespace,session_id) DO UPDATE SET node_id=EXCLUDED.node_id,instance_id=EXCLUDED.instance_id,
           generation=EXCLUDED.generation,token=EXCLUDED.token,phase=EXCLUDED.phase,lease_until=EXCLUDED.lease_until
         RETURNING ${ownerColumns('s')}`,
-        [this.namespace, sessionId, best.id, best.instanceId, generation, randomUUID(), leaseMs],
+        [this.namespace, sessionId, best.id, best.instanceId, generation, randomUUID(), ttlMs],
       );
       return result.rows[0]!;
     });
@@ -363,7 +363,7 @@ export class PGClusterProvider extends ClusterProvider {
   private async mutate(
     owner: SessionOwnership,
     action: 'renew' | 'drain' | 'release',
-    leaseMs = 0,
+    ttlMs = 0,
   ): Promise<SessionOwnership | undefined> {
     return this.transaction(false, async (client) => {
       // Stable lock order: node, then Session. Heartbeats use the same node row.
@@ -402,15 +402,15 @@ export class PGClusterProvider extends ClusterProvider {
           owner.instanceId,
           owner.generation,
           owner.token,
-          ...(action === 'renew' ? [leaseMs, phases] : [phases]),
+          ...(action === 'renew' ? [ttlMs, phases] : [phases]),
         ],
       );
       return result.rows[0];
     });
   }
 
-  renew(owner: SessionOwnership, leaseMs: number): Promise<SessionOwnership | undefined> {
-    return this.mutate(owner, 'renew', leaseMs);
+  renew(owner: SessionOwnership, ttlMs: number): Promise<SessionOwnership | undefined> {
+    return this.mutate(owner, 'renew', ttlMs);
   }
   drain(owner: SessionOwnership): Promise<SessionOwnership | undefined> {
     return this.mutate(owner, 'drain');

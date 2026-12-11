@@ -22,11 +22,34 @@ export function validId(value: unknown): value is string {
   );
 }
 
-/** DSH arguments identify a Session directly or through a durable subagent address. */
-export function sessionOf(payload: unknown): string | undefined {
+/** Public Gateway descriptor facts that identify Session/Agent lookups. */
+export interface SessionRouteDescriptor {
+  invocation: { kind: string; context?: string; wire?: string };
+  parameters: readonly { source: string; lookup?: string; wire: string }[];
+}
+
+/** DSH arguments identify a Session directly, through an address, or a declared lookup. */
+export function sessionOf(
+  payload: unknown,
+  descriptor?: SessionRouteDescriptor,
+): string | undefined {
   const args = record(record(payload, 'payload').args, 'payload.args');
   const values: unknown[] = [args, ...Object.values(args)];
   const ids = new Set<string>();
+  const add = (id: unknown): void => {
+    if (!validId(id)) throw new ClusterError('bad-request', 'invalid Session identity', 400);
+    ids.add(id);
+  };
+  // Generated scoped calls use their descriptor's wire name rather than a
+  // request.sessionId. Resolving these on an ingress would resume a second writer.
+  const invocation = descriptor?.invocation;
+  if (invocation?.kind === 'context' && ['agent', 'session'].includes(invocation.context ?? '')) {
+    if (invocation.wire !== undefined) add(args[invocation.wire]);
+  }
+  for (const parameter of descriptor?.parameters ?? []) {
+    if (parameter.source === 'lookup' && ['agent', 'session'].includes(parameter.lookup ?? ''))
+      add(args[parameter.wire]);
+  }
   for (const value of values) {
     if (!object(value)) continue;
     if (value.sessionId !== undefined) {

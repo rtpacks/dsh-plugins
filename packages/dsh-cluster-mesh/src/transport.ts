@@ -17,6 +17,7 @@ import {
   validId,
   type JsonObject,
   type RpcRequest,
+  type SessionRouteDescriptor,
 } from './routing.ts';
 import { MuxConnection } from './mux.ts';
 
@@ -26,6 +27,7 @@ const MUX = '/api/remote.mux';
 export interface NativeBackend {
   origin(): string;
   cookie(): Promise<string>;
+  descriptor?(endpoint: string): SessionRouteDescriptor | undefined;
 }
 
 /** HTTP ingress/relay plus per-logical-stream WebSocket routing. */
@@ -213,7 +215,9 @@ export class ClusterTransport {
     }
     if (
       req.method === 'POST' &&
-      url.pathname.startsWith('/api/') &&
+      // The official Gateway claims namespace/method endpoints. Deeper plugin HTTP
+      // paths keep their native handlers and bodies, including non-RPC JSON.
+      /^\/api\/[^/]+\/[^/]+$/.test(url.pathname) &&
       url.pathname !== '/api/session/uploadFileBinary'
     ) {
       const endpoint = decodeURIComponent(url.pathname.slice('/api/'.length));
@@ -255,7 +259,7 @@ export class ClusterTransport {
         this.json(res, await this.rpcNode(node, request, undefined, signal));
         return;
       }
-      const sessionId = sessionOf(request.payload);
+      const sessionId = this.sessionOf(request.method, request.payload);
       if (sessionId) {
         const { owner, node } = await this.cluster.route(sessionId);
         res.setHeader('x-dsh-cluster-node', owner.nodeId);
@@ -298,6 +302,10 @@ export class ClusterTransport {
     return controller.signal;
   }
 
+  sessionOf(endpoint: string, payload: unknown): string | undefined {
+    return sessionOf(payload, this.native.descriptor?.(endpoint));
+  }
+
   parseOwner(value: unknown): SessionOwnership {
     const owner = record(value, 'ownership');
     if (
@@ -330,7 +338,7 @@ export class ClusterTransport {
   ): Promise<JsonObject> {
     let release: (() => void) | undefined;
     if (owner) {
-      if (sessionOf(request.payload) !== owner.sessionId)
+      if (this.sessionOf(request.method, request.payload) !== owner.sessionId)
         throw new ClusterError('session-mismatch', 'relay ownership differs from request', 409);
       const options: SessionOpenOptions = {};
       if (request.method === 'session/create') {
@@ -341,7 +349,7 @@ export class ClusterTransport {
         };
       }
       release = await this.cluster.admit(owner, options);
-    } else if (sessionOf(request.payload))
+    } else if (this.sessionOf(request.method, request.payload))
       throw new ClusterError('missing-owner', 'session RPC requires signed ownership', 409);
     try {
       const response = await fetch(`${this.native.origin()}/api/${request.method}`, {

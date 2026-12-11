@@ -21,14 +21,16 @@ export interface Config {
   /** Local bind address: host (e.g. '0.0.0.0') or host:port (e.g. '0.0.0.0:3081'). Defaults to 127.0.0.1 with nodeUrl's port. */
   listen?: string;
   allowedOrigins?: string[];
-  leaseMs?: number;
+  /** How long a reported heartbeat remains valid. */
+  heartbeatTtlMs?: number;
+  /** Node heartbeat reporting interval. */
   heartbeatMs?: number;
-  idleMs?: number;
+  /** Keep an idle session's assignment for this long after execution ends. */
+  sessionAffinityMs?: number;
   maxSessions?: number;
   maxRuns?: number;
   workspaceRoot?: string;
   requestTimeoutMs?: number;
-  probeTimeoutMs?: number;
   maxBodyBytes?: number;
   maxSocketBytes?: number;
   maxStreams?: number;
@@ -77,6 +79,12 @@ function parseListen(input: string | undefined, url: URL): ListenAddress {
 export function resolveConfig(input: Config): ResolvedConfig {
   if (!input || !/^[\w.-]+$/.test(input.nodeId))
     throw new Error('nodeId is required (letters, digits, _, . and -)');
+  for (const key of ['leaseMs', 'idleMs', 'probeTimeoutMs']) {
+    if (key in input)
+      throw new Error(
+        `${key} was removed; configure heartbeatMs, heartbeatTtlMs and sessionAffinityMs`,
+      );
+  }
   const url = new URL(input.nodeUrl);
   if (
     !['http:', 'https:'].includes(url.protocol) ||
@@ -99,16 +107,15 @@ export function resolveConfig(input: Config): ResolvedConfig {
     secret: input.secret,
     listen,
     allowedOrigins: input.allowedOrigins ?? [url.origin],
-    leaseMs: input.leaseMs ?? 30_000,
-    heartbeatMs: input.heartbeatMs ?? 5000,
-    idleMs: input.idleMs ?? 30 * 60_000,
+    heartbeatTtlMs: input.heartbeatTtlMs ?? 10_000,
+    heartbeatMs: input.heartbeatMs ?? 1000,
+    sessionAffinityMs: input.sessionAffinityMs ?? 180_000,
     maxSessions: input.maxSessions ?? 1000,
     maxRuns: input.maxRuns ?? 8,
     workspaceRoot: resolve(
       input.workspaceRoot ?? resolve(process.env.DSH_HOME ?? process.cwd(), 'cluster-workspaces'),
     ),
     requestTimeoutMs: input.requestTimeoutMs ?? 30_000,
-    probeTimeoutMs: input.probeTimeoutMs ?? 1000,
     maxBodyBytes: input.maxBodyBytes ?? 4 * 1024 * 1024,
     maxSocketBytes: input.maxSocketBytes ?? 8 * 1024 * 1024,
     maxStreams: input.maxStreams ?? 256,
@@ -123,13 +130,12 @@ export function resolveConfig(input: Config): ResolvedConfig {
   if (config.provider === 'pg' && !config.pg)
     throw new Error('pg.url is required for provider: pg');
   for (const key of [
-    'leaseMs',
+    'heartbeatTtlMs',
     'heartbeatMs',
-    'idleMs',
+    'sessionAffinityMs',
     'maxSessions',
     'maxRuns',
     'requestTimeoutMs',
-    'probeTimeoutMs',
     'maxBodyBytes',
     'maxSocketBytes',
     'maxStreams',
@@ -137,8 +143,8 @@ export function resolveConfig(input: Config): ResolvedConfig {
     if (!Number.isSafeInteger(config[key]) || config[key] <= 0 || config[key] > 2_147_483_647)
       throw new Error(`${key} must be a positive integer <= 2147483647`);
   }
-  if (config.heartbeatMs * 3 > config.leaseMs)
-    throw new Error('leaseMs must be at least 3 * heartbeatMs');
+  if (config.heartbeatMs * 3 > config.heartbeatTtlMs)
+    throw new Error('heartbeatTtlMs must be at least 3 * heartbeatMs');
   for (const origin of config.allowedOrigins) {
     if (new URL(origin).origin !== origin)
       throw new Error(`allowedOrigins entry must be an origin: ${origin}`);

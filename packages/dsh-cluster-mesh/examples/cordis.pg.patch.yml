@@ -15,9 +15,9 @@
     listen: 0.0.0.0
     allowedOrigins:
       - !!js process.env.DSH_CLUSTER_PUBLIC_ORIGIN
-    heartbeatMs: 5000
-    leaseMs: 30000
+    heartbeatMs: 1000
+    heartbeatTtlMs: 10000
     sessionAffinity: migratable
-    idleMs: 1800000
+    sessionAffinityMs: 180000
     maxRuns: 8
     maxSessions: 1000

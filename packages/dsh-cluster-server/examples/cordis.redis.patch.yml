@@ -12,7 +12,9 @@
       - http://127.0.0.1:3081
     secret: replace-with-the-same-random-secret-on-all-workers
     sessionAffinity: migratable
-    idleMs: 1800000
+    heartbeatMs: 1000
+    heartbeatTtlMs: 10000
+    sessionAffinityMs: 180000
 - id: session-rdb
   config:
     type: postgres

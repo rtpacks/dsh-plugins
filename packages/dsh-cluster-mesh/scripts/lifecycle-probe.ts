@@ -66,7 +66,7 @@ export function apply(ctx: Context): void {
               value = await ctx.clusterProvider.acquire(
                 header.id,
                 [ctx.cluster.config.nodeId],
-                ctx.cluster.config.leaseMs,
+                ctx.cluster.config.heartbeatTtlMs,
               );
             } else if (input.action === 'fence') {
               await ctx.cluster.confirmFenced(input.nodeId, input.instanceId);

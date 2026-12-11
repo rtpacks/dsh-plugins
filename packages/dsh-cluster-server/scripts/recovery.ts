@@ -20,6 +20,7 @@ import type {
 } from '@deepseek-ai/dsh-api-session-controller';
 import pg from 'pg';
 import { WebSocket } from 'ws';
+import { connectionProbe } from '../../dsh-cluster-mesh/scripts/connection-probe.ts';
 const require = createRequire(import.meta.url);
 const cli = resolve(dirname(require.resolve('@deepseek-ai/dsh/package.json')), 'lib/bin.js');
 
@@ -49,8 +50,8 @@ const password = randomBytes(24).toString('hex');
 const children: ChildProcess[] = [];
 const sockets: WebSocket[] = [];
 const checks: string[] = [];
-const idleMs = 1500;
-const leaseMs = 3000;
+const sessionAffinityMs = 1500;
+const heartbeatTtlMs = 3000;
 const coordination = process.argv[2] ?? 'pg';
 if (coordination !== 'pg' && coordination !== 'redis')
   throw new Error('Recovery test expects pg or redis');
@@ -59,6 +60,7 @@ let pool: pg.Pool | undefined;
 let mock: Awaited<ReturnType<typeof startMockLlmServer>> | undefined;
 let dockerStarted = false;
 let redisStarted = false;
+let webConnection: ReturnType<typeof connectionProbe> | undefined;
 
 async function until<T>(
   read: () => Promise<T> | T,
@@ -220,10 +222,9 @@ try {
         nodeUrl: `http://127.0.0.1:${clusterPort}`,
         secret: 'test-only-' + password,
         sessionAffinity: 'migratable',
-        idleMs,
+        sessionAffinityMs,
         heartbeatMs: 250,
-        leaseMs,
-        probeTimeoutMs: 300,
+        heartbeatTtlMs,
       },
     };
     const file = join(directory, `${id}.patch.yml`);
@@ -410,15 +411,15 @@ try {
     () => pageA.frames.some((frame) => frame.value?.type === 'waterfall'),
     'pending approval',
   );
-  await delay(idleMs * 2);
+  await delay(sessionAffinityMs * 2);
   assert.equal((await provider.get(sessionId))!.phase, 'active');
   assert.equal((await provider.get(sessionId))!.generation, owner1.generation);
-  pass('a pending approval keeps its owner beyond idleMs');
+  pass('a pending approval keeps its owner beyond sessionAffinityMs');
   await approve(b, pageA, sessionId);
   await until(() => mock!.requests.length >= 1, 'model started');
-  await delay(idleMs + 250);
+  await delay(sessionAffinityMs + 250);
   assert.equal((await provider.get(sessionId))!.phase, 'active');
-  pass('active model generation keeps its owner beyond idleMs');
+  pass('active model generation keeps its owner beyond sessionAffinityMs');
   await until(
     async () =>
       (await rpc(b, 'session/wait', { sessionId, timeoutMs: 100 })).value.reason === 'idle',
@@ -445,8 +446,8 @@ try {
     }
     return (await provider!.get(sessionId))?.phase === 'released';
   }, 'automatic idle release');
-  assert(Date.now() - timer < idleMs * 3);
-  pass('idleMs releases the writer automatically while state reads continue');
+  assert(Date.now() - timer < sessionAffinityMs * 3);
+  pass('sessionAffinityMs releases the writer automatically while state reads continue');
   await stop(firstA.child); // Retire A only after the automatically released record was observed.
   await until(
     async () => !(await provider!.nodes()).some((node) => node.id === 'A'),
@@ -504,6 +505,11 @@ try {
   await until(() => mock!.requests.length >= 3, 'in-flight B generation');
   const crashingOwner = (await provider.get(sessionId))!;
   assert.equal(crashingOwner.nodeId, 'B');
+  // Exercise the same official Connection/Gateway recovery used by Web. Keep
+  // this observer outside approval phases: it intentionally has no UI answerers.
+  webConnection = connectionProbe(a.origin);
+  await until(() => webConnection!.state() === 'connected', 'official Web Connection ready');
+  const connectionGeneration = webConnection.generation()!;
   const bExited = once(firstB.child, 'exit');
   process.kill(await firstB.ready, 'SIGKILL');
   await bExited;
@@ -518,6 +524,21 @@ try {
   const owner3 = (await provider.get(sessionId))!;
   assert(owner3.generation > crashingOwner.generation);
   assert.notEqual(owner3.instanceId, owner1.instanceId);
+  await until(
+    () =>
+      webConnection!.state() === 'connected' &&
+      (webConnection!.generation() ?? 0) > connectionGeneration,
+    'official Web Connection recovers after member expiry',
+  );
+  const recoveredGeneration = webConnection.generation();
+  await delay(600);
+  assert.equal(webConnection.state(), 'connected');
+  assert.equal(webConnection.generation(), recoveredGeneration);
+  await webConnection.close();
+  webConnection = undefined;
+  pass(
+    'official Web Connection reconnects at the surviving ingress and remains connected after member loss',
+  );
   pass(
     'after SIGKILL and heartbeat expiry, the surviving mesh node automatically acquires a new generation',
   );
@@ -567,8 +588,8 @@ try {
   assert.equal(restoredOnB.node, 'B');
   const afterPause = (await provider.get(sessionId))!;
   assert(afterPause.generation > pausedOwner.generation);
-  assert.equal(await provider.renew(pausedOwner, leaseMs), undefined);
-  pass('a fully suspended worker is replaced after heartbeat expiry and remote probe timeout');
+  assert.equal(await provider.renew(pausedOwner, heartbeatTtlMs), undefined);
+  pass('a fully suspended worker is replaced after heartbeat expiry');
   secondA.child.kill('SIGCONT');
   await delay(600);
   assert(!(await provider.nodes()).some((node) => node.instanceId === pausedOwner.instanceId));
@@ -608,7 +629,9 @@ try {
         sessionRdb: '0.1.13',
         topology: `two directly launched DSH workers with YAML patches and no supervisor; ${coordination} coordination; PostgreSQL sessions; public schema; default dsh-cluster namespace`,
         sessionId,
-        idleMs,
+        sessionAffinityMs,
+        heartbeatMs: 250,
+        heartbeatTtlMs,
         checks,
       },
       null,
@@ -617,6 +640,7 @@ try {
   );
   console.log(`Evidence: ${directory}/result.json`);
 } finally {
+  await webConnection?.close();
   for (const socket of sockets) socket.terminate();
   await Promise.all(children.map(stop));
   await mock?.close();

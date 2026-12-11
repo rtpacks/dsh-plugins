@@ -41,23 +41,23 @@ export abstract class ClusterProvider extends Service {
     ttlMs: number,
   ): Promise<ClusterNode | undefined>;
   abstract nodes(): Promise<ClusterNode[]>;
-  /** Return the registered endpoint even after expiry, for peer probing. */
+  /** Return the registered instance and heartbeat deadline, including expired records. */
   abstract getNode(nodeId: string): Promise<ClusterNode | undefined>;
   abstract get(sessionId: string): Promise<SessionOwnership | undefined>;
   /** Atomically return the existing assignment or choose among healthy candidates by load. */
   abstract acquire(
     sessionId: string,
     candidates: readonly string[],
-    leaseMs: number,
+    ttlMs: number,
   ): Promise<SessionOwnership>;
   /** First renewal activates a reservation before the runtime may open any writer. */
-  abstract renew(owner: SessionOwnership, leaseMs: number): Promise<SessionOwnership | undefined>;
+  abstract renew(owner: SessionOwnership, ttlMs: number): Promise<SessionOwnership | undefined>;
   abstract drain(owner: SessionOwnership): Promise<SessionOwnership | undefined>;
   /** Release only after the runtime has flushed and closed its owned handles. */
   abstract release(owner: SessionOwnership): Promise<boolean>;
-  /** Retire an expired instance only if this exact assignment and both leases are still expired. */
+  /** Retire an instance only if this exact assignment still matches and its heartbeat is expired. */
   abstract retireExpired(owner: SessionOwnership): Promise<boolean>;
-  /** Record confirmed process termination/isolation; expiry alone is insufficient. */
+  /** Explicitly retire a stopped instance; automatic retirement uses retireExpired. */
   abstract fenceNode(nodeId: string, instanceId: string): Promise<void>;
   abstract close(): Promise<void>;
 }

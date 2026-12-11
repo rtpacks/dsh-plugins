@@ -182,35 +182,60 @@ export function providerContract(
       return { cluster, value, old };
     }
 
-    it('probes the offline peer and automatically restores one ownership across concurrent ingresses', async () => {
+    it('uses expired heartbeat records without HTTP probes and acquires one owner across ingresses', async () => {
       const { cluster, value, old } = await failedPeer();
-      const probe = vi
-        .spyOn(globalThis, 'fetch')
-        .mockRejectedValue(new TypeError('connection refused'));
+      const probe = vi.spyOn(globalThis, 'fetch');
       const routes = await Promise.all(Array.from({ length: 10 }, () => cluster.route('peer')));
-      expect(probe).toHaveBeenCalled();
+      expect(probe).not.toHaveBeenCalled();
       expect(new Set(routes.map(({ owner }) => owner.token)).size).toBe(1);
       expect(routes[0]?.owner.nodeId).toBe('B');
       expect(routes[0]?.owner.generation).toBe(old.generation + 1);
       expect(await value.renew(old, 30_000)).toBeUndefined();
     });
 
-    it('does not retire a peer that still reports the same healthy instance', async () => {
-      const { cluster, value, old } = await failedPeer();
-      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-        Response.json({ nodeId: old.nodeId, instanceId: old.instanceId }),
+    it('takes over after heartbeat expiry even if the old session deadline has not elapsed', async () => {
+      const ctx = new Context();
+      const value = await provider(randomUUID(), ctx);
+      const cluster = new Cluster(
+        ctx,
+        resolveConfig({
+          provider: 'external',
+          nodeId: 'B',
+          nodeUrl: 'http://node-b:9100',
+          secret: 'a'.repeat(32),
+          heartbeatMs: 1000,
+          heartbeatTtlMs: 10000,
+          sessionAffinityMs: 180000,
+        }),
+        {
+          open: async () => {},
+          busy: () => false,
+          activeRuns: () => 0,
+          close: async () => {},
+          fence: async () => {},
+        },
       );
-      await expect(cluster.route('peer')).rejects.toMatchObject({ code: 'owner-still-reachable' });
-      expect((await value.get('peer'))?.generation).toBe(old.generation);
+      clusters.push(cluster);
+      await cluster.start();
+      await value.register(node('A'), 70);
+      const old = (await value.renew(await value.acquire('long-session', ['A'], 180000), 180000))!;
+      await delay(90);
+      const restored = await cluster.route('long-session');
+      expect(restored.node.id).toBe('B');
+      expect(restored.owner.generation).toBe(old.generation + 1);
+      expect(await value.renew(old, 180000)).toBeUndefined();
+      expect(await value.drain(old)).toBeUndefined();
+      expect(await value.release(old)).toBe(false);
     });
 
-    it('refuses unexpected probe responses rather than retiring a potentially live peer', async () => {
-      const { cluster, value, old } = await failedPeer();
-      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-        new Response('gateway error', { status: 502 }),
-      );
-      await expect(cluster.route('peer')).rejects.toMatchObject({ code: 'owner-probe-failed' });
-      expect((await value.get('peer'))?.generation).toBe(old.generation);
+    it('rechecks a refreshed heartbeat rather than using its former expiry', async () => {
+      const value = await provider();
+      await value.register(node('A'), 200);
+      const owner = (await value.renew(await value.acquire('refreshed', ['A'], 30000), 30000))!;
+      await value.heartbeat(node('A'), 30000);
+      await delay(220);
+      expect(await value.retireExpired(owner)).toBe(false);
+      expect((await value.acquire('refreshed', ['A'], 30000)).token).toBe(owner.token);
     });
 
     it('has no lingering execution slots after a process incarnation changes', async () => {
@@ -247,9 +272,9 @@ export function providerContract(
         nodeUrl: 'http://node-a:9100',
         secret: 'a'.repeat(32),
         sessionAffinity: 'migratable',
-        idleMs: 60,
+        sessionAffinityMs: 60,
         heartbeatMs: 1000,
-        leaseMs: 3000,
+        heartbeatTtlMs: 3000,
       });
       const cluster = new Cluster(ctx, config, runtime);
       clusters.push(cluster);
@@ -404,8 +429,8 @@ export function providerContract(
           secret: 'a'.repeat(32),
           sessionAffinity: 'migratable',
           heartbeatMs: 30,
-          leaseMs: 150,
-          idleMs: 20,
+          heartbeatTtlMs: 150,
+          sessionAffinityMs: 20,
         }),
         runtime,
       );

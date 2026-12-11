@@ -30,6 +30,7 @@ export const inject = [
   'sessionPersistence',
   'agentDefaultModel',
   'typertGateway',
+  'typert',
 ];
 
 /** Compose the cluster mesh, an owned DSH lifecycle adapter and the cluster ingress. */
@@ -80,6 +81,7 @@ function mount(ctx: Context, config: ReturnType<typeof resolveConfig>): void {
       let credential: Promise<string> | undefined;
       transport = new ClusterTransport(cluster, config, {
         origin: () => ctx.webServer.getOrigin(),
+        descriptor: (endpoint) => ctx.typert.local.get(endpoint),
         cookie: () =>
           (credential ??= (async () => {
             const response = await fetch(

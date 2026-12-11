@@ -4,7 +4,12 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Context } from '@deepseek-ai/cordis';
 import { WebSocket, WebSocketServer } from 'ws';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  installConnection,
+  type ConnectionHandle,
+} from '@deepseek-ai/dsh-client-connection/client';
+import { apply as installGateway } from '@deepseek-ai/dsh-api-gateway/client';
 import { Cluster, type ClusterRuntime } from '../src/cluster.ts';
 import { resolveConfig } from '../src/config.ts';
 import type { ClusterProvider } from '../src/provider.ts';
@@ -33,6 +38,12 @@ async function nativeBackend(id: string): Promise<Backend> {
       const parts: Buffer[] = [];
       for await (const chunk of req) parts.push(Buffer.from(chunk as Uint8Array));
       const bytes = Buffer.concat(parts);
+      if (req.url?.startsWith('/api/example/v1/rows')) {
+        res.setHeader('content-type', 'application/octet-stream');
+        res.setHeader('x-test-native', id);
+        res.end(bytes);
+        return;
+      }
       if (req.url?.startsWith('/api/session/uploadFileBinary')) {
         res.end(bytes);
         return;
@@ -40,7 +51,7 @@ async function nativeBackend(id: string): Promise<Backend> {
       const rpc = record(JSON.parse(bytes.toString()) as unknown, 'test RPC');
       const args = record(record(rpc.payload, 'payload').args, 'args');
       const input = object(args.request) ? args.request : {};
-      let value: unknown = { node: id, sessionId: input.sessionId };
+      let value: unknown = { node: id, sessionId: input.sessionId ?? args.target };
       if (rpc.method === 'session/list')
         value = { items: [{ sessionId: `stored-${id}`, title: id }] };
       if (rpc.method === '$events/result') {
@@ -107,8 +118,10 @@ async function nativeBackend(id: string): Promise<Backend> {
             }),
           );
         } else {
-          const address = record(request.address, 'address');
-          const sessionId = String(address.sessionId);
+          const sessionId =
+            frame.endpoint === 'test/scopedFollow'
+              ? String(args.target)
+              : String(record(request.address, 'address').sessionId);
           follows.set(ws, { streamId: String(frame.streamId), sessionId });
           ws.send(
             JSON.stringify({
@@ -183,6 +196,8 @@ for (const backendType of [
             nodeUrl: origin,
             secret: 'a'.repeat(32),
             sessionAffinity: 'migratable',
+            heartbeatMs: 100,
+            heartbeatTtlMs: 1000,
           });
           const runtime: ClusterRuntime = {
             open: async () => {},
@@ -197,12 +212,20 @@ for (const backendType of [
           const transport = new ClusterTransport(cluster, config, {
             origin: () => native.origin,
             cookie: async () => '',
+            descriptor: (endpoint) =>
+              endpoint.startsWith('test/scoped')
+                ? {
+                    invocation: { kind: 'direct' },
+                    parameters: [{ source: 'lookup', lookup: 'agent', wire: 'target' }],
+                  }
+                : undefined,
           });
           clusterNodes.push({ id, origin, cluster, transport, provider, backend: native });
         }
         await Promise.all(clusterNodes.map((node) => node.transport.listen()));
       });
       afterEach(async () => {
+        vi.restoreAllMocks();
         for (const socket of clients.splice(0)) socket.terminate();
         await Promise.all(clusterNodes.map((node) => node.transport.close()));
         await Promise.all(clusterNodes.map((node) => node.cluster.close()));
@@ -276,6 +299,57 @@ for (const backendType of [
             clusterNodes.map((node) => ({ nodeId: node.id, url: node.origin })),
           ),
         });
+      });
+
+      it('routes descriptor-scoped RPC and streams to the Session owner from every ingress', async () => {
+        const created = await rpc(0, 'session/create', {});
+        const sessionId = created.value.sessionId;
+        for (const node of clusterNodes) {
+          const response = await fetch(`${node.origin}/api/test/scoped`, {
+            method: 'POST',
+            body: JSON.stringify({
+              type: 'client-request',
+              rpcId: randomUUID(),
+              method: 'test/scoped',
+              payload: { args: { target: sessionId } },
+            }),
+          });
+          const value = record(await response.json(), 'scoped response');
+          expect(response.headers.get('x-dsh-cluster-node')).toBe(created.value.node);
+          expect(record(value.result, 'result').value).toEqual(created.value);
+        }
+        const page = await connect(2);
+        page.ws.send(
+          JSON.stringify({
+            type: 'open',
+            streamId: 'scoped',
+            endpoint: 'test/scopedFollow',
+            payload: { args: { target: sessionId } },
+          }),
+        );
+        await until(() => page.frames.length > 0);
+        expect(page.frames[0]!.value).toMatchObject({ node: created.value.node, sessionId });
+      });
+
+      it('preserves plugin HTTP bodies without treating them as Gateway RPC envelopes', async () => {
+        for (const body of [
+          Buffer.from('{"page":1,"query":"会话"}'),
+          Buffer.from([0, 255, 1, 128]),
+        ]) {
+          const response = await fetch(`${clusterNodes[1]!.origin}/api/example/v1/rows?limit=20`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/octet-stream' },
+            body,
+          });
+          expect(response.status).toBe(200);
+          expect(response.headers.get('x-test-native')).toBe('B');
+          expect(Buffer.from(await response.arrayBuffer())).toEqual(body);
+        }
+        const invalidRpc = await fetch(`${clusterNodes[1]!.origin}/api/session/prompt`, {
+          method: 'POST',
+          body: JSON.stringify({ sessionId: 'not-an-envelope' }),
+        });
+        expect(invalidRpc.status).toBe(400);
       });
 
       it('routes a client-only machine to workers and lets a machine running both roles execute', async () => {
@@ -423,6 +497,75 @@ for (const backendType of [
           }),
         });
         expect(mismatched.status).toBe(400);
+      });
+
+      it('recovers official Connection readiness and subscriptions at a surviving ingress after member loss', async () => {
+        const session = await rpc(0, 'session/create', {});
+        const owner = clusterNodes.find((node) => node.id === session.value.node)!;
+        const ingressIndex = owner.id === 'B' ? 2 : 1;
+        const ingress = clusterNodes[ingressIndex]!;
+        const ctx = new Context();
+        installConnection(ctx, {
+          interactions: 'answer',
+          transport: {
+            streamBaseUrl: ingress.origin + '/',
+            createWebSocket: (url) => new globalThis.WebSocket(url),
+          },
+          recovery: { backoffBaseMs: 25, backoffMaxMs: 100 },
+        });
+        installGateway(ctx);
+        const connection = ctx.get('connection') as unknown as ConnectionHandle;
+        try {
+          await until(() => connection.state.getSnapshot() === 'connected');
+          const firstGeneration = connection.generation.getSnapshot()!.id;
+          const page = await connect(ingressIndex);
+          page.open('follow', 'session/follow', {
+            address: { kind: 'session', sessionId: session.value.sessionId },
+          });
+          page.open('control', 'session/control');
+          await until(() => page.frames.length >= 2);
+          const closed = once(page.ws, 'close');
+          // The worker stops responding and reporting heartbeats. Actual process
+          // SIGKILL/SIGSTOP is covered separately by the real DSH recovery check.
+          vi.spyOn(owner.cluster, 'tick').mockResolvedValue(undefined);
+          await owner.transport.close();
+          const [code] = await closed;
+          expect(code).toBe(1012);
+          expect(page.frames.some((frame) => frame.type === 'error')).toBe(false);
+          await until(async () => !(await ingress.provider.nodes()).some((n) => n.id === owner.id));
+          await until(
+            () =>
+              connection.state.getSnapshot() === 'connected' &&
+              (connection.generation.getSnapshot()?.id ?? 0) > firstGeneration,
+          );
+          const restored = await rpc(ingressIndex, 'session/state', {
+            sessionId: session.value.sessionId,
+          });
+          expect(restored.value.node).not.toBe(owner.id);
+          const replacement = await connect(ingressIndex);
+          replacement.open('follow', 'session/follow', {
+            address: { kind: 'session', sessionId: session.value.sessionId },
+          });
+          replacement.open('control', 'session/control');
+          await until(() => replacement.frames.length >= 2);
+          expect(replacement.frames.find((f) => f.streamId === 'follow')?.value).toMatchObject({
+            node: restored.value.node,
+            sessionId: session.value.sessionId,
+          });
+          const baseline = record(
+            replacement.frames.find((f) => f.streamId === 'control')?.value,
+            'baseline',
+          );
+          expect(
+            Object.keys(record(baseline.value, 'value').projections as JsonObject),
+          ).toHaveLength(2);
+          const recoveredGeneration = connection.generation.getSnapshot()!.id;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          expect(connection.state.getSnapshot()).toBe('connected');
+          expect(connection.generation.getSnapshot()!.id).toBe(recoveredGeneration);
+        } finally {
+          await ctx.fiber.dispose();
+        }
       });
     },
   );

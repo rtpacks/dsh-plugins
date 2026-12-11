@@ -121,7 +121,6 @@ local raw=redis.call('HGET',KEYS[2],ARGV[1]); if not raw then return '' end
 local r=cjson.decode(raw); local expected=cjson.decode(ARGV[2])
 if r.token~=expected.token or r.generation~=expected.generation or r.nodeId~=expected.nodeId or r.instanceId~=expected.instanceId or r.phase=='released' then return '' end
 if redis.call('HEXISTS',KEYS[3],r.instanceId)==1 then return 'ok' end
-if r.leaseUntil>now then return '' end
 local nr=redis.call('HGET',KEYS[1],r.nodeId)
 if nr then local n=cjson.decode(nr); if n.instanceId==r.instanceId and n.expiresAt>now then return '' end end
 redis.call('HSET',KEYS[3],r.instanceId,r.nodeId); return 'ok'
@@ -134,7 +133,7 @@ redis.call('HSET',KEYS[3],r.instanceId,r.nodeId); return 'ok'
   async acquire(
     sessionId: string,
     candidates: readonly string[],
-    leaseMs: number,
+    ttlMs: number,
   ): Promise<SessionOwnership> {
     const value = await this.eval(
       `
@@ -166,16 +165,16 @@ if not best then return '!no-node-capacity' end
 local r={sessionId=ARGV[1],nodeId=best.id,instanceId=best.instanceId,generation=generation+1,token=ARGV[3],phase='reserved',leaseUntil=now+tonumber(ARGV[4])}
 local out=cjson.encode(r); redis.call('HSET',KEYS[2],ARGV[1],out); redis.call('ZADD',KEYS[4],r.leaseUntil,ARGV[1]); return out
 `,
-      [sessionId, JSON.stringify(candidates), randomUUID(), String(leaseMs)],
+      [sessionId, JSON.stringify(candidates), randomUUID(), String(ttlMs)],
     );
     return JSON.parse(value) as SessionOwnership;
   }
 
-  async renew(owner: SessionOwnership, leaseMs: number): Promise<SessionOwnership | undefined> {
+  async renew(owner: SessionOwnership, ttlMs: number): Promise<SessionOwnership | undefined> {
     const value = await this.eval(
       MATCH +
         `if r.phase=='released' then return '' end; if r.phase=='reserved' then r.phase='active' end; r.leaseUntil=now+tonumber(ARGV[3]); local out=cjson.encode(r); redis.call('HSET',KEYS[2],ARGV[1],out); redis.call('ZADD',KEYS[4],r.leaseUntil,ARGV[1]); return out`,
-      [owner.sessionId, JSON.stringify(owner), String(leaseMs)],
+      [owner.sessionId, JSON.stringify(owner), String(ttlMs)],
     );
     return value ? (JSON.parse(value) as SessionOwnership) : undefined;
   }
