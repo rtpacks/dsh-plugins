@@ -21,7 +21,7 @@ export type { Config, ListenAddress, ResolvedConfig, SessionAffinity } from './c
 export { DshRuntime } from './dsh.ts';
 export { ClusterTransport } from './transport.ts';
 
-export const name = 'dsh-cluster-coordinator';
+export const name = 'dsh-cluster-mesh';
 export const inject = [
   'webServer',
   'connection',
@@ -32,7 +32,7 @@ export const inject = [
   'typertGateway',
 ];
 
-/** Compose a coordinator, an owned DSH lifecycle adapter and the cluster ingress. */
+/** Compose the cluster mesh, an owned DSH lifecycle adapter and the cluster ingress. */
 export function apply(ctx: Context, input: Config): void {
   const config = resolveConfig(input);
   if (config.provider === 'external') {

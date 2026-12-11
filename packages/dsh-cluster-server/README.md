@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-DSH Web 的服务端 Bundle，通过原生 YAML patch 装配 `dsh-cluster-coordinator`。会话后端由部署独立选择。
+DSH Web 的服务端 Bundle，通过原生 YAML patch 装配 `dsh-cluster-mesh`。会话后端由部署独立选择。
 
 - 使用 DSH 官方 Web profile、插件安装与启动命令。
 - 集群协调支持 Redis、PostgreSQL 或自定义 Provider。

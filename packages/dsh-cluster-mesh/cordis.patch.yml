@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-cluster-mesh
+      name: dsh-cluster-mesh
+      disabled: true

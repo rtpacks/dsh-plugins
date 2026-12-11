@@ -214,7 +214,7 @@ try {
         : '';
     await writeFile(
       patch,
-      `- id: session-title-llm\n  disabled: true\n- insert:\n${providerPatch}    - id: dsh-cluster-coordinator\n      name: ${JSON.stringify(pathToFileURL(join(root, 'lib/index.js')).href)}\n      config: ${JSON.stringify(config)}\n${clientPatch}    - id: cluster-approval-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/approval-probe.ts')).href)}\n    - id: cluster-lifecycle-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/lifecycle-probe.ts')).href)}\n`,
+      `- id: session-title-llm\n  disabled: true\n- insert:\n${providerPatch}    - id: dsh-cluster-mesh\n      name: ${JSON.stringify(pathToFileURL(join(root, 'lib/index.js')).href)}\n      config: ${JSON.stringify(config)}\n${clientPatch}    - id: cluster-approval-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/approval-probe.ts')).href)}\n    - id: cluster-lifecycle-probe\n      name: ${JSON.stringify(pathToFileURL(join(root, 'scripts/lifecycle-probe.ts')).href)}\n`,
     );
     const child = spawn(
       process.execPath,
@@ -300,7 +300,7 @@ try {
   assert.equal((await rpc(2, 'session/list')).value.items.length, 3);
   pass('all entrances route the same Session consistently and return a merged catalog');
 
-  // A fourth DSH is a local client only: no coordinator config and no worker registration.
+  // A fourth DSH is a local client only: no mesh config and no worker registration.
   const clientHome = join(directory, 'client-only');
   await mkdir(clientHome);
   const clientPort = await freePort();

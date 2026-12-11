@@ -1,5 +1,5 @@
 # Add this Bundle to the official web profile; configure and enable it in a deployment patch.
 - insert:
-    - id: dsh-cluster-coordinator
-      name: dsh-cluster-coordinator
+    - id: dsh-cluster-mesh
+      name: dsh-cluster-mesh
       disabled: true

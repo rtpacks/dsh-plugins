@@ -1,4 +1,0 @@
-- insert:
-    - id: dsh-cluster-coordinator
-      name: dsh-cluster-coordinator
-      disabled: true

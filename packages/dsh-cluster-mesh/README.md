@@ -1,4 +1,4 @@
-# dsh-cluster-coordinator
+# dsh-cluster-mesh
 
 中文 | [English](README.en.md)
 
@@ -43,9 +43,9 @@ flowchart TD
 
 ```sh
 pnpm install
-pnpm --filter dsh-cluster-coordinator build
-pnpm --filter dsh-cluster-coordinator typecheck
-pnpm --filter dsh-cluster-coordinator test
+pnpm --filter dsh-cluster-mesh build
+pnpm --filter dsh-cluster-mesh typecheck
+pnpm --filter dsh-cluster-mesh test
 ```
 
 修改代码后，重新构建、打包、安装插件并重启 DSH。
@@ -55,8 +55,8 @@ pnpm --filter dsh-cluster-coordinator test
 在仓库根目录打包并安装：
 
 ```sh
-pnpm --filter dsh-cluster-coordinator pack --out /tmp/dsh-cluster-coordinator.tgz
-dsh plugin --profile web add /tmp/dsh-cluster-coordinator.tgz
+pnpm --filter dsh-cluster-mesh pack --out /tmp/dsh-cluster-mesh.tgz
+dsh plugin --profile web add /tmp/dsh-cluster-mesh.tgz
 ```
 
 安装后默认禁用。复制 [环境变量示例](examples/.env.example)，填写并导出所需变量；选择一份配置文件：

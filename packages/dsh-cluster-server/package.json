@@ -29,7 +29,7 @@
     "test:recovery": "node scripts/recovery.ts"
   },
   "dependencies": {
-    "dsh-cluster-coordinator": "workspace:*"
+    "dsh-cluster-mesh": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.1 <5",

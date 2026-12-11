@@ -12,7 +12,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { createRequire } from 'node:module';
 import { stringify } from 'yaml';
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server';
-import { PGClusterProvider, RedisClusterProvider } from 'dsh-cluster-coordinator';
+import { PGClusterProvider, RedisClusterProvider } from 'dsh-cluster-mesh';
 import type {
   SessionCreateValue,
   SessionWaitValue,
@@ -231,7 +231,7 @@ try {
       file,
       stringify([
         ...config.sessionBackend.patches,
-        { id: 'dsh-cluster-coordinator', disabled: false, config: config.cluster },
+        { id: 'dsh-cluster-mesh', disabled: false, config: config.cluster },
       ]),
       {
         mode: 0o600,
@@ -257,7 +257,7 @@ try {
     recursive: true,
   });
   // Only test fixtures use approval hooks; deployment patch remains the same as pnpm start.
-  const probe = resolve(root, '../dsh-cluster-coordinator/scripts/approval-probe.ts');
+  const probe = resolve(root, '../dsh-cluster-mesh/scripts/approval-probe.ts');
   for (const node of nodes)
     await writeFile(
       join(node.home, 'profiles/web/cordis.patch.yml'),
@@ -519,7 +519,7 @@ try {
   assert(owner3.generation > crashingOwner.generation);
   assert.notEqual(owner3.instanceId, owner1.instanceId);
   pass(
-    'after SIGKILL and heartbeat expiry, the surviving coordinator automatically acquires a new generation',
+    'after SIGKILL and heartbeat expiry, the surviving mesh node automatically acquires a new generation',
   );
   const pageRecovered = await watch(a);
   await rpc(a, 'session/prompt', {

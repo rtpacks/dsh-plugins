@@ -1,5 +1,5 @@
 # Same namespace/database on all nodes; each node has its own ID and address.
-- id: dsh-cluster-coordinator
+- id: dsh-cluster-mesh
   disabled: false
   config:
     provider: pg

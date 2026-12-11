@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-A DSH Web server Bundle that installs `dsh-cluster-coordinator` through a native YAML patch. Choose the session backend independently for each deployment.
+A DSH Web server Bundle that installs `dsh-cluster-mesh` through a native YAML patch. Choose the session backend independently for each deployment.
 
 - Uses the official DSH Web profile, plugin manager, and launcher.
 - Supports Redis, PostgreSQL, and custom coordination Providers.

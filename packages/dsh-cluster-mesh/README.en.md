@@ -1,4 +1,4 @@
-# dsh-cluster-coordinator
+# dsh-cluster-mesh
 
 [中文](README.md) | English
 
@@ -43,9 +43,9 @@ Requires Node.js ≥ 24.9.0, pnpm ≥ 10 and < 11, and DSH 0.2.2-rc.5. Run from 
 
 ```sh
 pnpm install
-pnpm --filter dsh-cluster-coordinator build
-pnpm --filter dsh-cluster-coordinator typecheck
-pnpm --filter dsh-cluster-coordinator test
+pnpm --filter dsh-cluster-mesh build
+pnpm --filter dsh-cluster-mesh typecheck
+pnpm --filter dsh-cluster-mesh test
 ```
 
 After changing the code, rebuild, package, reinstall the plugin, and restart DSH.
@@ -55,8 +55,8 @@ After changing the code, rebuild, package, reinstall the plugin, and restart DSH
 Package and install the plugin from the repository root:
 
 ```sh
-pnpm --filter dsh-cluster-coordinator pack --out /tmp/dsh-cluster-coordinator.tgz
-dsh plugin --profile web add /tmp/dsh-cluster-coordinator.tgz
+pnpm --filter dsh-cluster-mesh pack --out /tmp/dsh-cluster-mesh.tgz
+dsh plugin --profile web add /tmp/dsh-cluster-mesh.tgz
 ```
 
 The plugin is disabled after installation. Copy the [environment variable example](examples/.env.example), fill in and export the required variables, then choose a configuration file:

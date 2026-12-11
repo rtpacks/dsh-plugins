@@ -1,6 +1,6 @@
 # Each node uses this patch with its own NODE_ID and NODE_URL.
 # The DSH native listener stays on loopback; Nginx forwards to the cluster listener.
-- id: dsh-cluster-coordinator
+- id: dsh-cluster-mesh
   disabled: false
   config:
     provider: redis

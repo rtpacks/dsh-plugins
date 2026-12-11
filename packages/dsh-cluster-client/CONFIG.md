@@ -19,7 +19,7 @@
 
 ## 本机参与执行
 
-只启用 client 时，本机不会注册为 worker。要参与执行，另外启用 `dsh-cluster-coordinator`，配置唯一 `nodeId`、其他 worker 可达的 `nodeUrl`，并连接相同协调后端与 namespace。只安装 server 包而未启用，不会参与执行。
+只启用 client 时，本机不会注册为 worker。要参与执行，另外启用 `dsh-cluster-mesh`，配置唯一 `nodeId`、其他 worker 可达的 `nodeUrl`，并连接相同协调后端与 namespace。只安装 server 包而未启用，不会参与执行。
 
 ## 访问与使用范围
 
