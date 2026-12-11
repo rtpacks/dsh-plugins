@@ -108,6 +108,29 @@ n.expiresAt=now+tonumber(ARGV[2]); local out=cjson.encode(n); redis.call('HSET',
     return value ? (JSON.parse(value) as SessionOwnership) : undefined;
   }
 
+  async getNode(nodeId: string): Promise<ClusterNode | undefined> {
+    const raw = await this.client.hGet(this.keys[0]!, nodeId);
+    return raw ? (JSON.parse(raw) as ClusterNode) : undefined;
+  }
+
+  async retireExpired(owner: SessionOwnership): Promise<boolean> {
+    return (
+      (await this.eval(
+        `
+local raw=redis.call('HGET',KEYS[2],ARGV[1]); if not raw then return '' end
+local r=cjson.decode(raw); local expected=cjson.decode(ARGV[2])
+if r.token~=expected.token or r.generation~=expected.generation or r.nodeId~=expected.nodeId or r.instanceId~=expected.instanceId or r.phase=='released' then return '' end
+if redis.call('HEXISTS',KEYS[3],r.instanceId)==1 then return 'ok' end
+if r.leaseUntil>now then return '' end
+local nr=redis.call('HGET',KEYS[1],r.nodeId)
+if nr then local n=cjson.decode(nr); if n.instanceId==r.instanceId and n.expiresAt>now then return '' end end
+redis.call('HSET',KEYS[3],r.instanceId,r.nodeId); return 'ok'
+`,
+        [owner.sessionId, JSON.stringify(owner)],
+      )) === 'ok'
+    );
+  }
+
   async acquire(
     sessionId: string,
     candidates: readonly string[],

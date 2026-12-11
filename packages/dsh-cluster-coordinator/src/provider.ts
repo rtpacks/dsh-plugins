@@ -41,6 +41,8 @@ export abstract class ClusterProvider extends Service {
     ttlMs: number,
   ): Promise<ClusterNode | undefined>;
   abstract nodes(): Promise<ClusterNode[]>;
+  /** Return the registered endpoint even after expiry, for peer probing. */
+  abstract getNode(nodeId: string): Promise<ClusterNode | undefined>;
   abstract get(sessionId: string): Promise<SessionOwnership | undefined>;
   /** Atomically return the existing assignment or choose among healthy candidates by load. */
   abstract acquire(
@@ -53,6 +55,8 @@ export abstract class ClusterProvider extends Service {
   abstract drain(owner: SessionOwnership): Promise<SessionOwnership | undefined>;
   /** Release only after the runtime has flushed and closed its owned handles. */
   abstract release(owner: SessionOwnership): Promise<boolean>;
+  /** Retire an expired instance only if this exact assignment and both leases are still expired. */
+  abstract retireExpired(owner: SessionOwnership): Promise<boolean>;
   /** Record confirmed process termination/isolation; expiry alone is insufficient. */
   abstract fenceNode(nodeId: string, instanceId: string): Promise<void>;
   abstract close(): Promise<void>;

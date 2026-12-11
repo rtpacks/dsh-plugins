@@ -84,6 +84,8 @@ export class Cluster extends Service {
   }
 
   assertHealthy(): void {
+    if (!this.fenced && !this.closing && performance.now() >= this.healthyUntil)
+      void this.fence().catch((error: unknown) => this.ctx.logger.error(error));
     if (this.fenced || this.closing || performance.now() >= this.healthyUntil)
       throw new ClusterError('node-fenced', 'this cluster process has lost its lease');
   }
@@ -99,7 +101,7 @@ export class Cluster extends Service {
 
   async route(sessionId: string): Promise<{ owner: SessionOwnership; node: ClusterNode }> {
     this.assertHealthy();
-    const nodes = await this.ctx.clusterProvider.nodes();
+    let nodes = await this.ctx.clusterProvider.nodes();
     const previous = await this.ctx.clusterProvider.get(sessionId);
     if (
       !this.config.sharedPersistence &&
@@ -113,16 +115,80 @@ export class Cluster extends Service {
         409,
       );
     // Provider makes final selection atomically; sorting supplies stable tie-breaking only.
-    const owner = await this.ctx.clusterProvider.acquire(
-      sessionId,
-      nodes.map((node) => node.id).sort(),
-      this.config.leaseMs,
-    );
+    const acquire = () =>
+      this.ctx.clusterProvider.acquire(
+        sessionId,
+        nodes.map((node) => node.id).sort(),
+        this.config.leaseMs,
+      );
+    let owner: SessionOwnership;
+    try {
+      owner = await acquire();
+    } catch (error) {
+      if (!(error instanceof ClusterError) || error.code !== 'fencing-required' || !previous)
+        throw error;
+      if (!this.config.sharedPersistence)
+        throw new ClusterError(
+          'shared-persistence-required',
+          'Cross-node restore requires shared persistence',
+          409,
+        );
+      await this.recoverOwner(previous);
+      this.assertHealthy();
+      nodes = await this.ctx.clusterProvider.nodes();
+      owner = await acquire();
+    }
     const node = nodes.find(
       (node) => node.id === owner.nodeId && node.instanceId === owner.instanceId,
     );
     if (!node) throw new ClusterError('owner-unavailable', 'Session owner is unavailable');
     return { owner, node };
+  }
+
+  private async recoverOwner(owner: SessionOwnership): Promise<void> {
+    const previousNode = await this.ctx.clusterProvider.getNode(owner.nodeId);
+    if (previousNode?.instanceId === owner.instanceId) {
+      let response: Response | undefined;
+      try {
+        response = await fetch(new URL('/cluster/health', previousNode.url), {
+          redirect: 'manual',
+          signal: AbortSignal.timeout(this.config.probeTimeoutMs),
+        });
+        const health = (await response.json()) as {
+          nodeId?: string;
+          instanceId?: string;
+          error?: { code?: string };
+        };
+        if (response.ok && health.nodeId === owner.nodeId && health.instanceId === owner.instanceId)
+          throw new ClusterError(
+            'owner-still-reachable',
+            'Expired owner still reports healthy; retry after it loses its lease',
+          );
+        if (!response.ok && !(response.status === 503 && health.error?.code === 'node-fenced'))
+          throw new ClusterError(
+            'owner-probe-failed',
+            'Owner probe returned an unexpected response',
+          );
+        if (
+          response.ok &&
+          (typeof health.nodeId !== 'string' || typeof health.instanceId !== 'string')
+        )
+          throw new ClusterError('owner-probe-failed', 'Owner probe returned an invalid identity');
+      } catch (error) {
+        if (error instanceof ClusterError) throw error;
+        if (response)
+          throw new ClusterError(
+            'owner-probe-failed',
+            'Owner probe returned an unreadable response',
+          );
+        // A transport failure alone grants no ownership: the Provider rechecks both
+        // lease deadlines and the complete previous token atomically below.
+      }
+    }
+    this.assertHealthy();
+    // A concurrent ingress may already have replaced this assignment. In either
+    // case route() reacquires through the Provider's atomic checks, never this snapshot.
+    await this.ctx.clusterProvider.retireExpired(owner);
   }
 
   /** Hold request admission through a unary operation, never for a passive stream lifetime. */

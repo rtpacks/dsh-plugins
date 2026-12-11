@@ -26,6 +26,7 @@ export function providerContract(
       backend = await start();
     });
     afterEach(async () => {
+      vi.restoreAllMocks();
       await Promise.all(clusters.splice(0).map((cluster) => cluster.close()));
       await Promise.all(providers.splice(0).map((provider) => provider.close()));
     });
@@ -88,7 +89,7 @@ export function providerContract(
       expect((await value.nodes()).map((entry) => entry.instanceId)).toEqual(['replacement']);
     });
 
-    it('keeps an expired owner blocked until its process is confirmed fenced', async () => {
+    it('requires retirement before directly assigning an expired active owner', async () => {
       const value = await provider();
       await value.register(node('A'), 70);
       await value.register(node('B'), 30_000);
@@ -122,6 +123,94 @@ export function providerContract(
       expect(fresh.generation).toBe(2);
       expect(await value.drain(old)).toBeUndefined();
       expect(await value.renew(old, 30_000)).toBeUndefined();
+    });
+
+    it('atomically retires an expired instance and rejects every old token afterwards', async () => {
+      const value = await provider();
+      await value.register(node('A'), 70);
+      await value.register(node('B'), 30_000);
+      const old = (await value.renew(await value.acquire('expired', ['A'], 70), 70))!;
+      expect(await value.retireExpired(old)).toBe(false);
+      await delay(90);
+      expect((await value.getNode('A'))?.url).toBe(node('A').url);
+      expect(await value.retireExpired({ ...old, token: 'stale' })).toBe(false);
+      expect(await value.retireExpired(old)).toBe(true);
+      const owners = await Promise.all(
+        Array.from({ length: 20 }, () => value.acquire('expired', ['B'], 30_000)),
+      );
+      expect(new Set(owners.map((owner) => owner.token)).size).toBe(1);
+      expect(owners[0]?.generation).toBe(old.generation + 1);
+      expect(await value.heartbeat(node('A'), 30_000)).toBeUndefined();
+      expect(await value.renew(old, 30_000)).toBeUndefined();
+      expect(await value.retireExpired(old)).toBe(false);
+    });
+
+    it('refuses automatic retirement when only the session lease expired but its node is live', async () => {
+      const value = await provider();
+      await value.register(node('A'), 30_000);
+      const old = (await value.renew(await value.acquire('session-only', ['A'], 50), 50))!;
+      await delay(70);
+      expect(await value.retireExpired(old)).toBe(false);
+      expect(await value.heartbeat(node('A'), 30_000)).toBeDefined();
+    });
+
+    async function failedPeer() {
+      const ctx = new Context();
+      const value = await provider(randomUUID(), ctx);
+      const cluster = new Cluster(
+        ctx,
+        resolveConfig({
+          provider: 'external',
+          nodeId: 'B',
+          advertiseUrl: 'http://node-b:9100',
+          secret: 'a'.repeat(32),
+          sharedPersistence: true,
+        }),
+        {
+          open: async () => {},
+          busy: () => false,
+          activeRuns: () => 0,
+          close: async () => {},
+          fence: async () => {},
+        },
+      );
+      clusters.push(cluster);
+      await cluster.start();
+      await value.register(node('A'), 70);
+      const old = (await value.renew(await value.acquire('peer', ['A'], 70), 70))!;
+      await delay(90);
+      return { cluster, value, old };
+    }
+
+    it('probes the offline peer and automatically restores one ownership across concurrent ingresses', async () => {
+      const { cluster, value, old } = await failedPeer();
+      const probe = vi
+        .spyOn(globalThis, 'fetch')
+        .mockRejectedValue(new TypeError('connection refused'));
+      const routes = await Promise.all(Array.from({ length: 10 }, () => cluster.route('peer')));
+      expect(probe).toHaveBeenCalled();
+      expect(new Set(routes.map(({ owner }) => owner.token)).size).toBe(1);
+      expect(routes[0]?.owner.nodeId).toBe('B');
+      expect(routes[0]?.owner.generation).toBe(old.generation + 1);
+      expect(await value.renew(old, 30_000)).toBeUndefined();
+    });
+
+    it('does not retire a peer that still reports the same healthy instance', async () => {
+      const { cluster, value, old } = await failedPeer();
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json({ nodeId: old.nodeId, instanceId: old.instanceId }),
+      );
+      await expect(cluster.route('peer')).rejects.toMatchObject({ code: 'owner-still-reachable' });
+      expect((await value.get('peer'))?.generation).toBe(old.generation);
+    });
+
+    it('refuses unexpected probe responses rather than retiring a potentially live peer', async () => {
+      const { cluster, value, old } = await failedPeer();
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response('gateway error', { status: 502 }),
+      );
+      await expect(cluster.route('peer')).rejects.toMatchObject({ code: 'owner-probe-failed' });
+      expect((await value.get('peer'))?.generation).toBe(old.generation);
     });
 
     it('has no lingering execution slots after a process incarnation changes', async () => {

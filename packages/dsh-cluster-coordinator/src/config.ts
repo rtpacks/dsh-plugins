@@ -21,6 +21,7 @@ export interface Config {
   maxRuns?: number;
   workspaceRoot?: string;
   requestTimeoutMs?: number;
+  probeTimeoutMs?: number;
   maxBodyBytes?: number;
   maxSocketBytes?: number;
   maxStreams?: number;
@@ -67,6 +68,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
       input.workspaceRoot ?? resolve(process.env.DSH_HOME ?? process.cwd(), 'cluster-workspaces'),
     ),
     requestTimeoutMs: input.requestTimeoutMs ?? 30_000,
+    probeTimeoutMs: input.probeTimeoutMs ?? 1000,
     maxBodyBytes: input.maxBodyBytes ?? 4 * 1024 * 1024,
     maxSocketBytes: input.maxSocketBytes ?? 8 * 1024 * 1024,
     maxStreams: input.maxStreams ?? 256,
@@ -85,6 +87,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
     'maxSessions',
     'maxRuns',
     'requestTimeoutMs',
+    'probeTimeoutMs',
     'maxBodyBytes',
     'maxSocketBytes',
     'maxStreams',

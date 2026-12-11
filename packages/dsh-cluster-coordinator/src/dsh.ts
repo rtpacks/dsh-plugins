@@ -210,7 +210,7 @@ export class DshRuntime implements ClusterRuntime {
     if (errors.length)
       throw new AggregateError(
         errors,
-        'DSH handle shutdown failed; ownership remains fenced from takeover',
+        'DSH handle shutdown failed; this runtime remains unavailable',
       );
   }
 }

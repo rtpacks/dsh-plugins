@@ -250,6 +250,43 @@ export class PGClusterProvider extends ClusterProvider {
     ).rows[0];
   }
 
+  async getNode(nodeId: string): Promise<ClusterNode | undefined> {
+    await this.connect();
+    return (
+      await this.pool.query<ClusterNode>(
+        `SELECT ${nodeColumns('n')} FROM dsh_cluster_nodes n WHERE namespace=$1 AND node_id=$2`,
+        [this.namespace, nodeId],
+      )
+    ).rows[0];
+  }
+
+  async retireExpired(owner: SessionOwnership): Promise<boolean> {
+    return this.transaction(true, async (client) => {
+      // The exclusive coordination lock excludes heartbeat/renew/register during this check.
+      const result = await client.query(
+        `INSERT INTO dsh_cluster_fenced(namespace,instance_id,node_id)
+        SELECT s.namespace,s.instance_id,s.node_id FROM dsh_cluster_sessions s
+        WHERE s.namespace=$1 AND s.session_id=$2 AND s.node_id=$3 AND s.instance_id=$4
+        AND s.generation=$5 AND s.token=$6 AND s.phase<>'released'
+        AND (EXISTS(SELECT 1 FROM dsh_cluster_fenced f WHERE f.namespace=s.namespace AND f.instance_id=s.instance_id)
+          OR (s.lease_until<=clock_timestamp() AND NOT EXISTS(
+            SELECT 1 FROM dsh_cluster_nodes n WHERE n.namespace=s.namespace AND n.node_id=s.node_id
+            AND n.instance_id=s.instance_id AND n.expires_at>clock_timestamp())))
+        ON CONFLICT(namespace,instance_id) DO UPDATE SET node_id=EXCLUDED.node_id
+        RETURNING instance_id`,
+        [
+          this.namespace,
+          owner.sessionId,
+          owner.nodeId,
+          owner.instanceId,
+          owner.generation,
+          owner.token,
+        ],
+      );
+      return result.rows.length === 1;
+    });
+  }
+
   private async liveOwner(
     client: Pick<PoolClient, 'query'>,
     sessionId: string,
