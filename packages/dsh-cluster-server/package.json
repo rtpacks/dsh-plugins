@@ -2,35 +2,19 @@
   "name": "dsh-cluster-server",
   "version": "0.1.0",
   "private": true,
-  "description": "DSH Web cluster server bundle and supervised worker launcher",
+  "description": "DSH Web cluster server bundle using native YAML patches",
   "type": "module",
   "license": "UNLICENSED",
-  "main": "./lib/index.js",
-  "types": "./lib/index.d.ts",
-  "bin": {
-    "dsh-cluster-server": "./bin/server.ts"
-  },
   "exports": {
-    ".": {
-      "types": "./lib/index.d.ts",
-      "import": "./lib/index.js"
-    },
-    "./worker-identity": {
-      "types": "./lib/worker-identity.d.ts",
-      "import": "./lib/worker-identity.js"
-    },
     "./package.json": "./package.json",
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "files": [
-    "lib",
-    "bin",
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
     "CONFIG.md",
-    "examples",
-    "deploy"
+    "examples"
   ],
   "engines": {
     "node": ">=24.9.0"
@@ -41,11 +25,8 @@
     }
   },
   "scripts": {
-    "build": "vite build --config vite.config.ts && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --root ../.. --config vitest.config.ts packages/dsh-cluster-server",
-    "test:recovery": "node scripts/recovery.ts",
-    "prepack": "pnpm build"
+    "test:recovery": "node scripts/recovery.ts"
   },
   "dependencies": {
     "dsh-cluster-coordinator": "workspace:*"
@@ -68,6 +49,7 @@
     "ws": "^8.18.3",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "yaml": "^2.9.1"
   }
 }

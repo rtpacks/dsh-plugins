@@ -1,0 +1,20 @@
+# Enable after installing the server Bundle and @morlay/better-session in the web profile.
+- id: dsh-cluster-coordinator
+  disabled: false
+  config:
+    provider: redis
+    redis:
+      url: redis://127.0.0.1:6379
+    nodeId: A
+    advertiseUrl: http://127.0.0.1:3081
+    listenHost: 127.0.0.1
+    listenPort: 3081
+    allowedOrigins:
+      - http://127.0.0.1:3081
+    secret: replace-with-the-same-random-secret-on-all-workers
+    sharedPersistence: true
+    idleMs: 1800000
+- id: session-rdb
+  config:
+    type: postgres
+    connectionString: postgresql://user:password@127.0.0.1:5432/dsh

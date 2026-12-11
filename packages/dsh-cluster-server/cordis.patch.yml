@@ -1,4 +1,4 @@
-# Install into the official web profile; backend packages are chosen by the deployment.
+# Add this Bundle to the official web profile; configure and enable it in a deployment patch.
 - insert:
     - id: dsh-cluster-coordinator
       name: dsh-cluster-coordinator

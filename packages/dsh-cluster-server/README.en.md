@@ -2,38 +2,40 @@
 
 [中文](README.md) | English
 
-A DSH Web server bundle that combines `dsh-cluster-coordinator` with the session backend selected by the deployment, including worker startup and process supervision.
+A DSH Web server Bundle that installs `dsh-cluster-coordinator` through a native YAML patch. Choose the session backend independently for each deployment.
 
-- Uses the official DSH Web profile and plugin composition.
-- Supports Redis, PostgreSQL or an external coordination Provider.
-- Installs and configures session storage independently of coordination.
-- Confirms a worker process has exited before recording its retirement for takeover.
+- Uses the official DSH Web profile, plugin manager, and launcher.
+- Supports Redis, PostgreSQL, and custom coordination Providers.
+- Supports idle session release and takeover from failed nodes.
 
 ## Development
 
-Requires Linux, Node.js ≥ 24.9.0, pnpm ≥ 10 and < 11, and DSH 0.2.2-rc.5. From the repository root:
+Requires Node.js ≥ 24.9.0, pnpm ≥ 10 and < 11, and DSH 0.2.2-rc.5. From the repository root:
 
 ```sh
 pnpm install
 pnpm build
-pnpm --filter dsh-cluster-server test
 ```
 
-## Installation and startup
+## Install and start
 
-Install `@deepseek-ai/dsh` and this bundle in your runtime project. For local development:
+Install DSH and this Bundle in the deployment project. For local development:
 
 ```sh
 pnpm add @deepseek-ai/dsh@0.2.2-rc.5 link:../dsh-plugins/packages/dsh-cluster-server
+pnpm exec dsh plugin --profile web add "link:$PWD/node_modules/dsh-cluster-server"
 ```
 
-Prepare a worker configuration, then run:
+Install a session backend separately. For example:
 
 ```sh
-pnpm exec dsh-cluster-server setup ./config/worker.ts
-pnpm exec dsh-cluster-server start ./config/worker.ts
+pnpm exec dsh plugin --profile web add @morlay/better-session@0.1.14
 ```
 
-`setup` uses DSH's plugin manager to install this bundle and the selected session backend into the worker's Web profile. The default browser entry is `http://127.0.0.1:3081`.
+Prepare a deployment patch with node addresses and backend settings, then launch:
 
-See [CONFIG.md](CONFIG.md) for configuration, backend examples and deployment requirements.
+```sh
+pnpm exec dsh --profile web --patch ./config/cordis.patch.yml --host 127.0.0.1 --port 3080 --no-open
+```
+
+The default browser entry is `http://127.0.0.1:3081`. See [CONFIG.md](CONFIG.md) for examples, backend selection, and recovery verification.

@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { appendFile, cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Context } from '@deepseek-ai/cordis';
+import { createRequire } from 'node:module';
+import { stringify } from 'yaml';
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server';
 import { PGClusterProvider, RedisClusterProvider } from 'dsh-cluster-coordinator';
 import type {
@@ -18,7 +20,8 @@ import type {
 } from '@deepseek-ai/dsh-api-session-controller';
 import pg from 'pg';
 import { WebSocket } from 'ws';
-import { type WorkerConfig } from '../src/config.ts';
+const require = createRequire(import.meta.url);
+const cli = resolve(dirname(require.resolve('@deepseek-ai/dsh/package.json')), 'lib/bin.js');
 
 interface RpcValues {
   'session/create': SessionCreateValue;
@@ -31,6 +34,13 @@ interface RpcValues {
 interface Frame {
   value?: { type: string; agentId?: string; clientId?: string; eventId?: string };
 }
+class RpcFailure extends Error {
+  readonly code: string;
+  constructor(code: string, status: number) {
+    super(`RPC failed: ${status} ${code}`);
+    this.code = code;
+  }
+}
 const exec = promisify(execFile);
 const root = resolve(dirname(new URL(import.meta.url).pathname), '..');
 const directory = await mkdtemp(join(tmpdir(), 'dsh-cluster-recovery-'));
@@ -40,6 +50,7 @@ const children: ChildProcess[] = [];
 const sockets: WebSocket[] = [];
 const checks: string[] = [];
 const idleMs = 1500;
+const leaseMs = 3000;
 const coordination = process.argv[2] ?? 'pg';
 if (coordination !== 'pg' && coordination !== 'redis')
   throw new Error('Recovery test expects pg or redis');
@@ -77,6 +88,7 @@ async function port(): Promise<number> {
 async function stop(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, 'exit');
+  child.kill('SIGCONT');
   child.kill('SIGTERM');
   const timeout = setTimeout(() => child.kill('SIGKILL'), 8000);
   try {
@@ -194,7 +206,7 @@ try {
     const nativePort = await port();
     const clusterPort = await port();
     const home = join(directory, id);
-    const config: WorkerConfig = {
+    const config = {
       home,
       nativePort,
       sessionBackend: {
@@ -211,13 +223,21 @@ try {
         sharedPersistence: true,
         idleMs,
         heartbeatMs: 250,
-        leaseMs: 3000,
+        leaseMs,
+        probeTimeoutMs: 300,
       },
     };
-    const file = join(directory, `${id}.json.ts`);
-    await writeFile(file, `export default ${JSON.stringify(config)};`, {
-      mode: 0o600,
-    });
+    const file = join(directory, `${id}.patch.yml`);
+    await writeFile(
+      file,
+      stringify([
+        ...config.sessionBackend.patches,
+        { id: 'dsh-cluster-coordinator', disabled: false, config: config.cluster },
+      ]),
+      {
+        mode: 0o600,
+      },
+    );
     nodes.push({
       id,
       nativePort,
@@ -229,7 +249,10 @@ try {
   }
   const a = nodes[0]!;
   const b = nodes[1]!;
-  await run(['bin/server.ts', 'setup', a.file], env);
+  await run(
+    [cli, 'plugin', '--profile', 'web', 'add', `link:${root}`, '@morlay/better-session@0.1.14'],
+    { ...env, DSH_HOME: a.home },
+  );
   await mkdir(join(b.home, 'profiles'), { recursive: true });
   await cp(join(a.home, 'profiles/web'), join(b.home, 'profiles/web'), {
     recursive: true,
@@ -248,45 +271,48 @@ try {
     child: ChildProcess;
     ready: Promise<number>;
   } {
-    const child = spawn(process.execPath, ['bin/server.ts', 'start', node.file], {
-      cwd: root,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawn(
+      process.execPath,
+      [
+        cli,
+        '--profile',
+        'web',
+        '--patch',
+        node.file,
+        '--host',
+        '127.0.0.1',
+        '--port',
+        String(node.nativePort),
+        '--no-open',
+      ],
+      {
+        cwd: root,
+        env: { ...env, DSH_HOME: node.home },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
     children.push(child);
-    let workerPid: number | undefined;
-    let readyResolve: (pid: number) => void;
-    let readyReject: (error: Error) => void;
-    const ready = new Promise<number>((resolve, reject) => {
-      readyResolve = resolve;
-      readyReject = reject;
-    });
-    void ready.catch(() => {});
-    let lines = '';
     for (const stream of [child.stdout!, child.stderr!])
       stream.on('data', (chunk) => {
-        void appendFile(join(directory, `${node.id}.log`), chunk);
-        lines += String(chunk);
-        const match = lines.match(/ready, PID (\d+)/);
-        if (match && !workerPid) {
-          workerPid = Number(match[1]);
-          readyResolve(workerPid);
-        }
+        void appendFile(join(directory, `${node.id}.log`), chunk).catch((error: unknown) =>
+          console.error(error),
+        );
       });
-    child.on('error', (error) => readyReject(error));
-    child.once('exit', () => {
-      if (!workerPid) readyReject(new Error(`Worker ${node.id} exited before ready; ${directory}`));
-    });
-    return {
-      child,
-      ready: Promise.race([
-        ready,
-        delay(90_000, undefined, { ref: false }).then(() => {
-          throw new Error('Worker ready timeout');
-        }),
-      ]),
-    };
+    const ready = until(
+      async () => {
+        if (child.exitCode !== null || child.signalCode !== null)
+          throw new Error(`Worker ${node.id} exited before ready; ${directory}`);
+        return fetch(`${node.origin}/cluster/health`, { signal: AbortSignal.timeout(500) }).then(
+          (response) => (response.ok ? child.pid : undefined),
+          () => undefined,
+        );
+      },
+      `${node.id} startup`,
+      90_000,
+    );
+    return { child, ready };
   }
+
   async function rpc<M extends keyof RpcValues>(
     node: typeof a,
     method: M,
@@ -306,7 +332,10 @@ try {
     });
     const body = (await response.json()) as {
       result?: { ok: boolean; value: RpcValues[M] };
+      error?: { code: string };
     };
+    if (response.status !== 200 && body.error)
+      throw new RpcFailure(body.error.code, response.status);
     assert.equal(response.status, 200, JSON.stringify(body));
     assert.equal(body.result?.ok, true, JSON.stringify(body));
     return {
@@ -405,12 +434,25 @@ try {
   const timer = Date.now();
   await until(async () => {
     if ((await provider!.get(sessionId))?.phase === 'released') return true;
-    await rpc(b, 'session/state', { sessionId }); // Passive reads must not reset the deadline.
+    // A concurrent release may temporarily close admission while disposing its handle.
+    try {
+      await rpc(b, 'session/state', { sessionId }); // Passive reads must not reset the deadline.
+    } catch (error) {
+      if (
+        !(error instanceof RpcFailure) ||
+        !['session-draining', 'stale-owner'].includes(error.code)
+      )
+        throw error;
+    }
     return (await provider!.get(sessionId))?.phase === 'released';
   }, 'automatic idle release');
   assert(Date.now() - timer < idleMs * 3);
   pass('idleMs releases the writer automatically while state reads continue');
   await stop(firstA.child); // Retire A only after the automatically released record was observed.
+  await until(
+    async () => !(await provider!.nodes()).some((node) => node.id === 'A'),
+    'A heartbeat expires',
+  );
   await delay(600); // Settle removal invalidation before the next raw test subscription.
   const restored = await rpc(b, 'session/state', { sessionId });
   assert.equal(restored.node, 'B');
@@ -466,17 +508,19 @@ try {
   const bExited = once(firstB.child, 'exit');
   process.kill(await firstB.ready, 'SIGKILL');
   await bExited;
-  await delay(600); // The production Connection reconnects on topology changes.
-  const logs = await readFile(join(directory, 'B.log'), 'utf8');
-  assert(logs.includes('Worker B exit confirmed'));
-  // No manual fence call here: the server bundle supervisor does the confirmation.
+  // No parent supervisor or manual fencing: wait only for the missing heartbeat.
+  await until(
+    async () => !(await provider!.nodes()).some((node) => node.id === 'B'),
+    'B heartbeat expires',
+  );
+  await delay(600); // Settle topology invalidation before the next subscription.
   const recovered = await rpc(a, 'session/state', { sessionId });
   assert.equal(recovered.node, 'A');
   const owner3 = (await provider.get(sessionId))!;
   assert(owner3.generation > crashingOwner.generation);
   assert.notEqual(owner3.instanceId, owner1.instanceId);
   pass(
-    'the production supervisor confirms SIGKILL exit and A automatically acquires a new generation',
+    'after SIGKILL and heartbeat expiry, the surviving coordinator automatically acquires a new generation',
   );
   const pageRecovered = await watch(a);
   await rpc(a, 'session/prompt', {
@@ -494,6 +538,68 @@ try {
     'recovered turn completes',
   );
   pass('after a crash during generation, the recovered Session accepts and completes a new turn');
+  // Suspend the entire DSH process: HTTP and heartbeats stop together, with no
+  // local helper left running to confirm its exit. Then resume the stale process.
+  const secondB = launch(b);
+  await secondB.ready;
+  await until(
+    async () => (await provider!.get(sessionId))?.phase === 'released',
+    'A idle release before suspension',
+  );
+  await delay(600);
+  const resumedOnA = await rpc(a, 'session/state', { sessionId });
+  assert.equal(resumedOnA.node, 'A');
+  const requestsBeforePause = mock.requests.length;
+  await rpc(b, 'session/prompt', {
+    sessionId,
+    requestId: randomUUID(),
+    mode: 'queue',
+    content: [{ type: 'text', text: 'Suspend the worker during this turn.' }],
+  });
+  await until(() => mock!.requests.length > requestsBeforePause, 'A generation before suspension');
+  const pausedOwner = (await provider.get(sessionId))!;
+  secondA.child.kill('SIGSTOP');
+  await until(
+    async () =>
+      !(await provider!.nodes()).some((node) => node.instanceId === pausedOwner.instanceId),
+    'suspended A heartbeat expires',
+  );
+  const restoredOnB = await rpc(b, 'session/state', { sessionId });
+  assert.equal(restoredOnB.node, 'B');
+  const afterPause = (await provider.get(sessionId))!;
+  assert(afterPause.generation > pausedOwner.generation);
+  assert.equal(await provider.renew(pausedOwner, leaseMs), undefined);
+  pass('a fully suspended worker is replaced after heartbeat expiry and remote probe timeout');
+  secondA.child.kill('SIGCONT');
+  await delay(600);
+  assert(!(await provider.nodes()).some((node) => node.instanceId === pausedOwner.instanceId));
+  const oldHealth = await fetch(`${a.origin}/cluster/health`, {
+    signal: AbortSignal.timeout(1000),
+  }).catch(() => undefined);
+  assert(!oldHealth?.ok);
+  assert.equal((await provider.get(sessionId))!.generation, afterPause.generation);
+  pass('a resumed stale worker cannot renew its old token, report healthy, or reclaim the session');
+  const pauseRecoveredPage = await watch(b);
+  await rpc(b, 'session/prompt', {
+    sessionId,
+    requestId: randomUUID(),
+    mode: 'queue',
+    content: [{ type: 'text', text: 'Continue after the worker suspension.' }],
+  });
+  await approve(b, pauseRecoveredPage, sessionId);
+  await until(
+    () => mock!.requests.length > requestsBeforePause + 1,
+    'B generation after suspension',
+  );
+  assert(JSON.stringify(mock.requests.at(-1)).includes(marker));
+  await until(
+    async () =>
+      (await rpc(b, 'session/wait', { sessionId, timeoutMs: 100 })).value.reason === 'idle',
+    'B finishes after suspension',
+  );
+  pass(
+    'the surviving worker completes a new turn with original history after a suspended peer resumes',
+  );
   await writeFile(
     join(directory, 'result.json'),
     JSON.stringify(
@@ -501,7 +607,7 @@ try {
         dsh: '0.2.2-rc.5',
         betterSession: '0.1.14',
         sessionRdb: '0.1.13',
-        topology: `two local supervised workers; ${coordination} coordination; PostgreSQL sessions; public schema; default dsh-cluster namespace`,
+        topology: `two directly launched DSH workers with YAML patches and no supervisor; ${coordination} coordination; PostgreSQL sessions; public schema; default dsh-cluster namespace`,
         sessionId,
         idleMs,
         checks,

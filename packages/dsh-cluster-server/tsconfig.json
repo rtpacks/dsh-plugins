@@ -1,12 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "noEmit": true },
-  "include": [
-    "src/**/*.ts",
-    "scripts/**/*.ts",
-    "tests/**/*.ts",
-    "examples/**/*.ts",
-    "bin/**/*.ts",
-    "vite.config.ts"
-  ]
+  "compilerOptions": {
+    "noEmit": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["scripts/**/*.ts"]
 }
