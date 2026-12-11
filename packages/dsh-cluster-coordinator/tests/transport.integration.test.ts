@@ -180,10 +180,9 @@ for (const backendType of [
           const config = resolveConfig({
             provider: 'external',
             nodeId: id,
-            advertiseUrl: origin,
-            listenPort: Number(new URL(origin).port),
+            nodeUrl: origin,
             secret: 'a'.repeat(32),
-            sharedPersistence: true,
+            sessionAffinity: 'migratable',
           });
           const runtime: ClusterRuntime = {
             open: async () => {},

@@ -6,13 +6,12 @@
     pg:
       url: postgresql://user:password@127.0.0.1:5432/dsh
     nodeId: A
-    advertiseUrl: http://127.0.0.1:3081
-    listenHost: 127.0.0.1
-    listenPort: 3081
+    nodeUrl: http://127.0.0.1:3081
+    listen: 127.0.0.1
     allowedOrigins:
       - http://127.0.0.1:3081
     secret: replace-with-the-same-random-secret-on-all-workers
-    sharedPersistence: true
+    sessionAffinity: migratable
     idleMs: 1800000
 - id: session-rdb
   config:

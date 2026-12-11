@@ -191,8 +191,7 @@ try {
     const config = {
       provider: node.id === 'B' ? 'external' : driver,
       nodeId: node.id,
-      advertiseUrl: origins[index],
-      listenPort: node.port,
+      nodeUrl: origins[index],
       secret,
       ...(driver === 'pg'
         ? { pg: { url: pgUrl, namespace } }
@@ -200,7 +199,7 @@ try {
       allowedOrigins: origins,
       heartbeatMs: 1000,
       leaseMs: 10_000,
-      sharedPersistence: true,
+      sessionAffinity: 'migratable',
       idleMs: 3_600_000,
       workspaceRoot: join(home, 'workspaces'),
     };

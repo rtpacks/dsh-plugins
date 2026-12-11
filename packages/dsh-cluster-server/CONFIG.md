@@ -14,13 +14,13 @@
 
 协调数据与会话数据分别选择。Redis 可以保存节点和会话归属，PG 保存对话内容。协调 namespace 默认 `dsh-cluster`；session-rdb PG 使用默认 public schema。集群节点连接同一协调数据源和同一会话数据源，nodeId 各不相同。
 
-DSH 按官方顺序加载 Bundle patch、profile patch、Home patch 和 `--patch`。配置不再经过 TypeScript 对象和生成文件中转。节点 Home 沿用 DSH 默认 `~/.dsh` 或官方 `DSH_HOME` 设置；同一机器上的多个独立 DSH 进程使用不同 Home。端口通过官方 `--port` 和 coordinator 的 `listenPort` 设置。
+DSH 按官方顺序加载 Bundle patch、profile patch、Home patch 和 `--patch`。配置不再经过 TypeScript 对象和生成文件中转。节点 Home 沿用 DSH 默认 `~/.dsh` 或官方 `DSH_HOME` 设置；同一机器上的多个独立 DSH 进程使用不同 Home。端口通过官方 `--port` 和 coordinator 的 `nodeUrl`（或 `listen`）设置。
 
 从旧协调插件迁移时，将原 YAML 的 id / name 从 dsh-cluster-server 改为 dsh-cluster-coordinator。Redis key、PG 表和默认 namespace 不变。新 dsh-cluster-server 是 Bundle。
 
 ## 释放与故障接管
 
-设置 `sharedPersistence: true` 表示其他节点具备恢复当前会话的条件。`idleMs` 从执行结束计时，执行中、待审批和有后台任务时继续保留归属，被动读取不延长时间。
+默认 `sessionAffinity: migratable` 允许空闲释放和跨节点接管；若需固定在原执行节点不换节点，可显式设为 `pinned`（新会话仍全集群分配）。本参数不开启持久化，持久化由所选会话后端决定；使用 `migratable` 前须确认其他节点具备恢复当前会话的条件，且同一集群所有节点保持一致。`idleMs` 从执行结束计时，执行中、待审批和有后台任务时继续保留归属，被动读取不延长时间。
 
 收到请求的正常节点查询旧 owner 的心跳和租约。旧 owner 已失效时，coordinator 从注册记录读取旧地址，用 `/cluster/health` 做限时探测。旧实例仍报告健康或返回异常格式时，本次接管停止。不可达、明确返回 node-fenced，或地址已运行新实例时，Provider 原子复核旧归属 token、会话租约和节点租约后将旧实例标为失效，再竞争新归属。
 

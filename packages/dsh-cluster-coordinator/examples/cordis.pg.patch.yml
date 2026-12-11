@@ -10,14 +10,14 @@
       connectTimeoutMs: 5000
       queryTimeoutMs: 5000
     nodeId: !!js process.env.DSH_CLUSTER_NODE_ID
-    advertiseUrl: !!js process.env.DSH_CLUSTER_ADVERTISE_URL
+    nodeUrl: !!js process.env.DSH_CLUSTER_NODE_URL
     secret: !!js process.env.DSH_CLUSTER_SECRET
-    listenHost: 0.0.0.0
-    listenPort: 3081
+    listen: 0.0.0.0
     allowedOrigins:
       - !!js process.env.DSH_CLUSTER_PUBLIC_ORIGIN
     heartbeatMs: 5000
     leaseMs: 30000
+    sessionAffinity: migratable
     idleMs: 1800000
     maxRuns: 8
     maxSessions: 1000

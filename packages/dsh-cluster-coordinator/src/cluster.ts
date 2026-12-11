@@ -58,7 +58,7 @@ export class Cluster extends Service {
     return {
       id: this.config.nodeId,
       instanceId: this.instanceId,
-      url: this.config.advertiseUrl,
+      url: this.config.nodeUrl,
       maxSessions: this.config.maxSessions,
       maxRuns: this.config.maxRuns,
       activeRuns: this.runtime.activeRuns(),
@@ -104,14 +104,14 @@ export class Cluster extends Service {
     let nodes = await this.ctx.clusterProvider.nodes();
     const previous = await this.ctx.clusterProvider.get(sessionId);
     if (
-      !this.config.sharedPersistence &&
+      this.config.sessionAffinity !== 'migratable' &&
       previous &&
       previous.phase !== 'reserved' &&
       !nodes.some((node) => node.id === previous.nodeId && node.instanceId === previous.instanceId)
     )
       throw new ClusterError(
-        'shared-persistence-required',
-        'Session owner is unavailable; cross-node restore requires shared persistence',
+        'session-pinned',
+        "Session owner is unavailable; set sessionAffinity: 'migratable' to allow cross-node takeover",
         409,
       );
     // Provider makes final selection atomically; sorting supplies stable tie-breaking only.
@@ -127,10 +127,10 @@ export class Cluster extends Service {
     } catch (error) {
       if (!(error instanceof ClusterError) || error.code !== 'fencing-required' || !previous)
         throw error;
-      if (!this.config.sharedPersistence)
+      if (this.config.sessionAffinity !== 'migratable')
         throw new ClusterError(
-          'shared-persistence-required',
-          'Cross-node restore requires shared persistence',
+          'session-pinned',
+          "Cross-node takeover requires sessionAffinity: 'migratable'",
           409,
         );
       await this.recoverOwner(previous);
@@ -315,7 +315,7 @@ export class Cluster extends Service {
       if (busy) state.wasBusy = true;
       else if (state.wasBusy) this.finished(id);
       if (
-        this.config.sharedPersistence &&
+        this.config.sessionAffinity === 'migratable' &&
         !busy &&
         !state.requests &&
         (state.owner.phase === 'draining' ||
@@ -341,10 +341,10 @@ export class Cluster extends Service {
 
   private async releaseSession(sessionId: string): Promise<boolean> {
     this.assertHealthy();
-    if (!this.config.sharedPersistence)
+    if (this.config.sessionAffinity !== 'migratable')
       throw new ClusterError(
-        'shared-persistence-required',
-        'cross-node release requires shared DSH persistence/resources',
+        'session-pinned',
+        "Cross-node release requires sessionAffinity: 'migratable'",
         409,
       );
     const state = this.local.get(sessionId);
@@ -377,10 +377,10 @@ export class Cluster extends Service {
   /** Call only after an operator/supervisor confirms the former process was terminated or isolated. */
   async confirmFenced(nodeId: string, instanceId: string): Promise<void> {
     this.assertHealthy();
-    if (!this.config.sharedPersistence)
+    if (this.config.sessionAffinity !== 'migratable')
       throw new ClusterError(
-        'shared-persistence-required',
-        'takeover requires shared DSH persistence/resources',
+        'session-pinned',
+        "Takeover requires sessionAffinity: 'migratable'",
         409,
       );
     await this.ctx.clusterProvider.fenceNode(nodeId, instanceId);

@@ -70,7 +70,7 @@ export class ClusterTransport {
   async listen(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       this.server.once('error', reject);
-      this.server.listen(this.config.listenPort, this.config.listenHost, () => {
+      this.server.listen(this.config.listen.port, this.config.listen.host, () => {
         this.server.off('error', reject);
         resolve();
       });

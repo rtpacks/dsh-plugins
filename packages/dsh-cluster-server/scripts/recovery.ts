@@ -217,10 +217,9 @@ try {
         provider: coordination,
         ...(coordination === 'pg' ? { pg: { url } } : { redis: { url: redisUrl! } }),
         nodeId: id,
-        advertiseUrl: `http://127.0.0.1:${clusterPort}`,
-        listenPort: clusterPort,
+        nodeUrl: `http://127.0.0.1:${clusterPort}`,
         secret: 'test-only-' + password,
-        sharedPersistence: true,
+        sessionAffinity: 'migratable',
         idleMs,
         heartbeatMs: 250,
         leaseMs,
@@ -244,7 +243,7 @@ try {
       clusterPort,
       home,
       file,
-      origin: config.cluster.advertiseUrl,
+      origin: config.cluster.nodeUrl,
     });
   }
   const a = nodes[0]!;

@@ -67,10 +67,28 @@ describe('DSH wire routing', () => {
       provider: 'redis' as const,
       redis: { url: 'redis://localhost:6379' },
       nodeId: 'A',
-      advertiseUrl: 'http://node-a:9100',
+      nodeUrl: 'http://node-a:9100',
       secret: 'a'.repeat(32),
     };
-    expect(resolveConfig(config).sharedPersistence).toBe(false);
+    expect(resolveConfig(config).sessionAffinity).toBe('migratable');
+    expect(resolveConfig(config).listen).toEqual({ host: '127.0.0.1', port: 9100 });
+    expect(resolveConfig({ ...config, listen: '0.0.0.0' }).listen).toEqual({
+      host: '0.0.0.0',
+      port: 9100,
+    });
+    expect(resolveConfig({ ...config, listen: '0.0.0.0:3081' }).listen).toEqual({
+      host: '0.0.0.0',
+      port: 3081,
+    });
+    expect(resolveConfig({ ...config, listen: '[::]:3082' }).listen).toEqual({
+      host: '::',
+      port: 3082,
+    });
+    expect(() => resolveConfig({ ...config, listen: 'http://0.0.0.0:3081' })).toThrow('listen');
+    expect(() => resolveConfig({ ...config, listen: '0.0.0.0:99999' })).toThrow('listen port');
+    expect(() =>
+      resolveConfig({ ...config, sessionAffinity: 'invalid' as unknown as 'pinned' }),
+    ).toThrow('sessionAffinity');
     expect(() => resolveConfig({ ...config, heartbeatMs: 15_000, leaseMs: 30_000 })).toThrow(
       '3 * heartbeatMs',
     );
@@ -82,7 +100,7 @@ describe('DSH wire routing', () => {
       provider: 'pg' as const,
       pg: { url: 'postgresql://localhost/luwu' },
       nodeId: 'A',
-      advertiseUrl: 'http://node-a:9100',
+      nodeUrl: 'http://node-a:9100',
       secret: 'a'.repeat(32),
     };
     expect(resolveConfig(input).provider).toBe('pg');

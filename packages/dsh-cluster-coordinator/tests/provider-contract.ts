@@ -162,9 +162,9 @@ export function providerContract(
         resolveConfig({
           provider: 'external',
           nodeId: 'B',
-          advertiseUrl: 'http://node-b:9100',
+          nodeUrl: 'http://node-b:9100',
           secret: 'a'.repeat(32),
-          sharedPersistence: true,
+          sessionAffinity: 'migratable',
         }),
         {
           open: async () => {},
@@ -244,9 +244,9 @@ export function providerContract(
       const config = resolveConfig({
         provider: 'external',
         nodeId: 'A',
-        advertiseUrl: 'http://node-a:9100',
+        nodeUrl: 'http://node-a:9100',
         secret: 'a'.repeat(32),
-        sharedPersistence: true,
+        sessionAffinity: 'migratable',
         idleMs: 60,
         heartbeatMs: 1000,
         leaseMs: 3000,
@@ -290,9 +290,9 @@ export function providerContract(
         resolveConfig({
           provider: 'external',
           nodeId: 'A',
-          advertiseUrl: 'http://node-a:9100',
+          nodeUrl: 'http://node-a:9100',
           secret: 'a'.repeat(32),
-          sharedPersistence: true,
+          sessionAffinity: 'migratable',
         }),
         runtime,
       );
@@ -308,7 +308,7 @@ export function providerContract(
       expect(await release).toBe(true);
     });
 
-    it('requires shared persistence before idle migration', async () => {
+    it('blocks idle release while sessionAffinity is pinned', async () => {
       const ctx = new Context();
       await provider(randomUUID(), ctx);
       const runtime: ClusterRuntime = {
@@ -323,8 +323,9 @@ export function providerContract(
         resolveConfig({
           provider: 'external',
           nodeId: 'A',
-          advertiseUrl: 'http://node-a:9100',
+          nodeUrl: 'http://node-a:9100',
           secret: 'a'.repeat(32),
+          sessionAffinity: 'pinned',
         }),
         runtime,
       );
@@ -333,7 +334,7 @@ export function providerContract(
       const { owner } = await cluster.route('session');
       (await cluster.admit(owner))();
       await expect(cluster.release('session')).rejects.toMatchObject({
-        code: 'shared-persistence-required',
+        code: 'session-pinned',
       });
     });
 
@@ -399,9 +400,9 @@ export function providerContract(
         resolveConfig({
           provider: 'external',
           nodeId: 'A',
-          advertiseUrl: 'http://node-a:9100',
+          nodeUrl: 'http://node-a:9100',
           secret: 'a'.repeat(32),
-          sharedPersistence: true,
+          sessionAffinity: 'migratable',
           heartbeatMs: 30,
           leaseMs: 150,
           idleMs: 20,
@@ -435,7 +436,7 @@ export function providerContract(
         resolveConfig({
           provider: 'external',
           nodeId: 'A',
-          advertiseUrl: 'http://node-a:9100',
+          nodeUrl: 'http://node-a:9100',
           secret: 'a'.repeat(32),
         }),
         runtime,
@@ -467,7 +468,7 @@ export function providerContract(
         resolveConfig({
           provider: 'external',
           nodeId: 'A',
-          advertiseUrl: 'http://node-a:9100',
+          nodeUrl: 'http://node-a:9100',
           secret: 'a'.repeat(32),
         }),
         runtime,

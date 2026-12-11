@@ -17,7 +17,7 @@ export type { RedisConfig } from './providers/redis.ts';
 export { PGClusterProvider, PG_CLUSTER_SCHEMA_SQL } from './providers/pg.ts';
 export type { PGConfig } from './providers/pg.ts';
 export { resolveConfig } from './config.ts';
-export type { Config, ResolvedConfig } from './config.ts';
+export type { Config, ListenAddress, ResolvedConfig, SessionAffinity } from './config.ts';
 export { DshRuntime } from './dsh.ts';
 export { ClusterTransport } from './transport.ts';
 
@@ -100,7 +100,7 @@ function mount(ctx: Context, config: ReturnType<typeof resolveConfig>): void {
       });
       await transport.listen();
       ctx.logger.info(
-        `dsh-cluster ${config.nodeId} listening on ${config.listenHost}:${transport.port}`,
+        `dsh-cluster ${config.nodeId} listening on ${config.listen.host}:${transport.port}`,
       );
       return close;
     } catch (error) {
