@@ -39,7 +39,7 @@ The cluster entry on `3081` forwards requests to the execution node's local DSH 
 
 ## Development
 
-Requires Node.js ≥ 24.9.0, pnpm ≥ 10 and < 11, and DSH 0.2.2-rc.5. Run from the repository root:
+Requires Node.js ^24.22.3 or ≥26.13.1, pnpm ≥ 10 and < 11, and DSH 0.3.0-rc.1. Run from the repository root:
 
 ```sh
 pnpm install

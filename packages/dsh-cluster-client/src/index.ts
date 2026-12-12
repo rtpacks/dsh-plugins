@@ -21,13 +21,8 @@ export function apply(ctx: Context, input: Config): void {
       ctx.webServer.register({
         kind: 'prefix',
         path: CLIENT_PATH,
+        auth: 'required',
         handler: async (req, res) => {
-          const admission = ctx.connection.admit(req);
-          if ('rejection' in admission) {
-            res.writeHead(admission.rejection);
-            res.end();
-            return;
-          }
           await relay.http(req, res);
         },
       }),
@@ -37,14 +32,18 @@ export function apply(ctx: Context, input: Config): void {
     () =>
       ctx.webServer.registerUpgrade({
         path: `${CLIENT_PATH}/api/remote.mux`,
-        handler: async (req, socket, head) => {
-          const admission = ctx.connection.admitConnection(req);
-          if ('rejection' in admission) {
-            socket.end(`HTTP/1.1 ${admission.rejection} Rejected\r\nConnection: close\r\n\r\n`);
+        auth: 'required',
+        handler: async (req, socket, head, peer) => {
+          if (!peer || peer.signal.aborted) {
+            socket.destroy();
             return;
           }
+          const abort = (): void => {
+            socket.destroy();
+          };
+          peer.signal.addEventListener('abort', abort, { once: true });
           const release = (): void => {
-            void admission.release().catch((error: unknown) => ctx.logger.warn(error));
+            peer.signal.removeEventListener('abort', abort);
           };
           socket.once('close', release);
           socket.once('error', release);

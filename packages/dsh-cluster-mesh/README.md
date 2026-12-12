@@ -39,7 +39,7 @@ flowchart TD
 
 ## 开发
 
-需要 Node.js ≥ 24.9.0、pnpm ≥ 10 且 < 11，以及 DSH 0.2.2-rc.5。在仓库根目录执行：
+需要 Node.js ^24.22.3 或 ≥26.13.1、pnpm ≥ 10 且 < 11，以及 DSH 0.3.0-rc.1。在仓库根目录执行：
 
 ```sh
 pnpm install

@@ -63,7 +63,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = process.env.DSH_CLUSTER_DSH_BIN;
 if (!cli)
   throw new Error(
-    'Set DSH_CLUSTER_DSH_BIN to an installed DSH 0.2.2-rc.5 lib/bin.js; see README.md',
+    'Set DSH_CLUSTER_DSH_BIN to an installed DSH 0.3.0-rc.1 lib/bin.js; see README.md',
   );
 const nativeRequire = createRequire(resolve(cli));
 const { startMockLlmServer } = (await import(
@@ -652,7 +652,7 @@ try {
     join(directory, 'result.json'),
     JSON.stringify(
       {
-        dsh: '0.2.2-rc.5',
+        dsh: nativeRequire('@deepseek-ai/dsh/package.json').version,
         provider: driver,
         topology: `three processes on one host, independent local DSH homes, real ${driver === 'pg' ? 'PostgreSQL' : 'Redis'}, official mock model`,
         sessionId,

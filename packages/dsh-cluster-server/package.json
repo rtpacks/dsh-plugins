@@ -17,7 +17,8 @@
     "examples"
   ],
   "engines": {
-    "node": ">=24.9.0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.1 <0.4"
   },
   "dsh": {
     "bundle": {
@@ -32,16 +33,16 @@
     "dsh-cluster-mesh": "workspace:*"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.1 <5",
-    "@deepseek-ai/dsh": ">=0.2.2-rc.5 <0.3"
+    "@deepseek-ai/cordis": ">=4.2 <5",
+    "@deepseek-ai/dsh": ">=0.3.0-rc.1 <0.4"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "catalog:",
-    "@deepseek-ai/dsh": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-jobs": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-llm-mock-server": "0.2.2-rc.5",
-    "@morlay/better-session": "0.1.14",
+    "@deepseek-ai/dsh": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-jobs": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm-mock-server": "0.3.0-rc.1",
+    "@morlay/better-session": "0.2.0",
     "@types/node": "catalog:",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.1",

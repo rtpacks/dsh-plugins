@@ -10,7 +10,7 @@ DSH Web 的服务端 Bundle，通过原生 YAML patch 装配 `dsh-cluster-mesh`�
 
 ## 开发
 
-需要 Node.js ≥ 24.9.0、pnpm ≥ 10 且 < 11，以及 DSH 0.2.2-rc.5。从仓库根目录执行：
+需要 Node.js ^24.22.3 或 ≥26.13.1、pnpm ≥ 10 且 < 11，以及 DSH 0.3.0-rc.1。从仓库根目录执行：
 
 ```sh
 pnpm install
@@ -22,14 +22,14 @@ pnpm build
 在运行工程安装 DSH 与本 Bundle。当前仓库开发时可使用本地链接：
 
 ```sh
-pnpm add @deepseek-ai/dsh@0.2.2-rc.5 link:../dsh-plugins/packages/dsh-cluster-server
+pnpm add @deepseek-ai/dsh@0.3.0-rc.1 link:../dsh-plugins/packages/dsh-cluster-server
 pnpm exec dsh plugin --profile web add "link:$PWD/node_modules/dsh-cluster-server"
 ```
 
 选择会话后端并安装；例如使用 better-session：
 
 ```sh
-pnpm exec dsh plugin --profile web add @morlay/better-session@0.1.14
+pnpm exec dsh plugin --profile web add @morlay/better-session@0.2.0
 ```
 
 准备部署 patch，填写节点地址与所选后端的参数，再启动：

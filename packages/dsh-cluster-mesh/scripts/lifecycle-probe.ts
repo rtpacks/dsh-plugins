@@ -27,6 +27,7 @@ export function apply(ctx: Context): void {
       ctx.webServer.register({
         kind: 'exact',
         path: '/__cluster_test/lifecycle',
+        auth: 'anonymous',
         handler: (req, res) => {
           if (req.method !== 'POST') {
             res.writeHead(405);

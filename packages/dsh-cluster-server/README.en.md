@@ -10,7 +10,7 @@ A DSH Web server Bundle that installs `dsh-cluster-mesh` through a native YAML p
 
 ## Development
 
-Requires Node.js ≥ 24.9.0, pnpm ≥ 10 and < 11, and DSH 0.2.2-rc.5. From the repository root:
+Requires Node.js ^24.22.3 or ≥26.13.1, pnpm ≥ 10 and < 11, and DSH 0.3.0-rc.1. From the repository root:
 
 ```sh
 pnpm install
@@ -22,14 +22,14 @@ pnpm build
 Install DSH and this Bundle in the deployment project. For local development:
 
 ```sh
-pnpm add @deepseek-ai/dsh@0.2.2-rc.5 link:../dsh-plugins/packages/dsh-cluster-server
+pnpm add @deepseek-ai/dsh@0.3.0-rc.1 link:../dsh-plugins/packages/dsh-cluster-server
 pnpm exec dsh plugin --profile web add "link:$PWD/node_modules/dsh-cluster-server"
 ```
 
 Install a session backend separately. For example:
 
 ```sh
-pnpm exec dsh plugin --profile web add @morlay/better-session@0.1.14
+pnpm exec dsh plugin --profile web add @morlay/better-session@0.2.0
 ```
 
 Prepare a deployment patch with node addresses and backend settings, then launch:

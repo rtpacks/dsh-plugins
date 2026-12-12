@@ -559,10 +559,19 @@ for (const backendType of [
           expect(
             Object.keys(record(baseline.value, 'value').projections as JsonObject),
           ).toHaveLength(2);
-          const recoveredGeneration = connection.generation.getSnapshot()!.id;
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          expect(connection.state.getSnapshot()).toBe('connected');
-          expect(connection.generation.getSnapshot()!.id).toBe(recoveredGeneration);
+          // Takeover can retire the instance after the heartbeat topology update,
+          // causing one more generation change. Require a settled connection,
+          // rather than dereferencing a generation between those transitions.
+          await until(async () => {
+            const generation = connection.generation.getSnapshot()?.id;
+            if (connection.state.getSnapshot() !== 'connected' || generation === undefined)
+              return false;
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            return (
+              connection.state.getSnapshot() === 'connected' &&
+              connection.generation.getSnapshot()?.id === generation
+            );
+          });
         } finally {
           await ctx.fiber.dispose();
         }

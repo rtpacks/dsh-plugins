@@ -13,7 +13,7 @@ import type { Cluster, ClusterRuntime, SessionOpenOptions } from './cluster.ts';
 import type { ResolvedConfig } from './config.ts';
 import { ClusterError, type SessionOwnership } from './provider.ts';
 
-/** DSH 0.2.2-rc.5 adapter; uses owned handles and public services, never patches DSH methods. */
+/** DSH lifecycle adapter using owned handles and public services. */
 export class DshRuntime implements ClusterRuntime {
   private readonly handles = new Map<string, AgentHandle>();
   private readonly managed = new Set<string>();

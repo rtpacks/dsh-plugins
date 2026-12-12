@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-host-webserver';
+import type { WebEntryUrl } from '@deepseek-ai/dsh-host-webserver';
 import type {} from '@deepseek-ai/dsh-client-connection';
 import { Cluster } from './cluster.ts';
 import { resolveConfig, type Config } from './config.ts';
@@ -84,10 +85,18 @@ function mount(ctx: Context, config: ReturnType<typeof resolveConfig>): void {
         descriptor: (endpoint) => ctx.typert.local.get(endpoint),
         cookie: () =>
           (credential ??= (async () => {
-            const response = await fetch(
-              ctx.connection.authenticatedUrl(ctx.webServer.getOrigin()),
-              { redirect: 'manual', signal: AbortSignal.timeout(config.requestTimeoutMs) },
+            const entries: WebEntryUrl[] = [];
+            const origin = ctx.webServer.getOrigin();
+            ctx.emit(ctx.webServer, 'webserver/entry-url', origin, entries);
+            const entry = entries.find(
+              (entry) => new URL(entry.url).origin === new URL(origin).origin,
             );
+            if (!entry)
+              throw new Error('DSH authentication provider did not supply a local entry URL');
+            const response = await fetch(entry.url, {
+              redirect: 'manual',
+              signal: AbortSignal.timeout(config.requestTimeoutMs),
+            });
             const cookie = response.headers
               .getSetCookie()
               .map((value) => value.split(';')[0])

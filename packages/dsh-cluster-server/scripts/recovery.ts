@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { appendFile, cp, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Context } from '@deepseek-ai/cordis';
 import { createRequire } from 'node:module';
-import { stringify } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server';
 import { PGClusterProvider, RedisClusterProvider } from 'dsh-cluster-mesh';
 import type {
@@ -57,6 +57,7 @@ if (coordination !== 'pg' && coordination !== 'redis')
   throw new Error('Recovery test expects pg or redis');
 let provider: PGClusterProvider | RedisClusterProvider | undefined;
 let pool: pg.Pool | undefined;
+let sessionPool: pg.Pool | undefined;
 let mock: Awaited<ReturnType<typeof startMockLlmServer>> | undefined;
 let dockerStarted = false;
 let redisStarted = false;
@@ -151,6 +152,12 @@ try {
       ),
     'PostgreSQL startup',
   );
+  // New session-rdb validates an empty database before claiming its identity.
+  // Keep coordination tables out of that database; both still use public.
+  await pool.query('CREATE DATABASE dsh_sessions');
+  const sessionUrl = new URL(url);
+  sessionUrl.pathname = '/dsh_sessions';
+  sessionPool = new pg.Pool({ connectionString: sessionUrl.href, connectionTimeoutMillis: 500 });
   let redisUrl: string | undefined;
   if (coordination === 'redis') {
     await exec('docker', [
@@ -212,8 +219,10 @@ try {
       home,
       nativePort,
       sessionBackend: {
-        packages: ['@morlay/better-session@0.1.14'],
-        patches: [{ id: 'session-rdb', config: { type: 'postgres', connectionString: url } }],
+        packages: ['@morlay/better-session@0.2.0'],
+        patches: [
+          { id: 'better-session', config: { type: 'postgres', connectionString: sessionUrl.href } },
+        ],
       },
       cluster: {
         provider: coordination,
@@ -249,8 +258,35 @@ try {
   }
   const a = nodes[0]!;
   const b = nodes[1]!;
+  // Use the same backend dependency versions as this checkout's reviewed lockfile.
+  // A fresh profile must not silently select a newer Morlay dependency mid-test.
+  const lock = parse(await readFile(resolve(root, '../../pnpm-lock.yaml'), 'utf8')) as {
+    packages: Record<string, unknown>;
+  };
+  const overrides: Record<string, string> = {};
+  for (const key of Object.keys(lock.packages)) {
+    const match = /^(@morlay\/[^@]+)@([^()]+)$/.exec(key);
+    if (!match) continue;
+    const name = match[1]!;
+    const version = match[2]!;
+    assert(
+      !overrides[name] || overrides[name] === version,
+      `Conflicting locked versions of ${name}`,
+    );
+    overrides[name] = version;
+  }
+  await mkdir(join(a.home, 'profiles/web'), { recursive: true });
+  await writeFile(
+    join(a.home, 'profiles/web/pnpm-workspace.yaml'),
+    stringify({
+      packages: ['.'],
+      nodeLinker: 'hoisted',
+      autoInstallPeers: false,
+      overrides,
+    }),
+  );
   await run(
-    [cli, 'plugin', '--profile', 'web', 'add', `link:${root}`, '@morlay/better-session@0.1.14'],
+    [cli, 'plugin', '--profile', 'web', 'add', `link:${root}`, '@morlay/better-session@0.2.0'],
     { ...env, DSH_HOME: a.home },
   );
   await mkdir(join(b.home, 'profiles'), { recursive: true });
@@ -471,7 +507,7 @@ try {
       .every((record) => record.event.type === 'session/end-seed'),
   );
   assert(history2.records.every((record, index) => record.event.seq === index));
-  const sessions = await pool.query('SELECT count(*)::integer AS count FROM t_sessions');
+  const sessions = await sessionPool.query('SELECT count(*)::integer AS count FROM t_sessions');
   assert.equal(sessions.rows[0].count, 1);
   pass(
     'B restores the same sessionId and preserved event history directly from public session-rdb tables',
@@ -624,9 +660,13 @@ try {
     join(directory, 'result.json'),
     JSON.stringify(
       {
-        dsh: '0.2.2-rc.5',
-        betterSession: '0.1.14',
-        sessionRdb: '0.1.13',
+        dsh: require('@deepseek-ai/dsh/package.json').version,
+        betterSession: createRequire(join(a.home, 'profiles/web/package.json'))(
+          '@morlay/better-session/package.json',
+        ).version,
+        sessionRdb: createRequire(join(a.home, 'profiles/web/package.json'))(
+          '@morlay/session-rdb/package.json',
+        ).version,
         topology: `two directly launched DSH workers with YAML patches and no supervisor; ${coordination} coordination; PostgreSQL sessions; public schema; default dsh-cluster namespace`,
         sessionId,
         sessionAffinityMs,
@@ -646,6 +686,7 @@ try {
   await mock?.close();
   await provider?.close();
   await pool?.end();
+  await sessionPool?.end();
   if (redisStarted) await exec('docker', ['rm', '--force', '--volumes', `${container}-redis`]);
   if (dockerStarted) await exec('docker', ['rm', '--force', '--volumes', container]);
 }

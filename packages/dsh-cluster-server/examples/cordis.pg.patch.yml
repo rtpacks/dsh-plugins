@@ -15,7 +15,7 @@
     heartbeatMs: 1000
     heartbeatTtlMs: 10000
     sessionAffinityMs: 180000
-- id: session-rdb
+- id: better-session
   config:
     type: postgres
-    connectionString: postgresql://user:password@127.0.0.1:5432/dsh
+    connectionString: postgresql://user:password@127.0.0.1:5432/dsh_sessions
